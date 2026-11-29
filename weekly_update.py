@@ -272,32 +272,43 @@ def heal_stale_live(now=None):
     rows = (sb.table("sermons").select("id,youtube_video_id,title,duration_seconds,body")
             .like("body", f"%{LIVE_MARKER}%").not_.is_("youtube_video_id", "null")
             .lt("created_at", cutoff)
-            .order("preached_date", desc=True).limit(25).execute().data)
+            .order("created_at", desc=True).limit(25).execute().data)
     refreshed = 0
     for r in rows:
         title = (r["title"] or "")[:60]
-        with tempfile.TemporaryDirectory() as tmp:
-            vtt = fetch_captions(r["youtube_video_id"], tmp)
-            body = clean_vtt(vtt) if vtt else ""
-        if not body or LIVE_MARKER in body or len(body) <= len(r.get("body") or ""):
-            print("  stale live capture, captions not ready yet:", title)
-            continue
-        patch = {"body": body}
-        analysis = enrich(r["title"], body) if ANTHROPIC_API_KEY else None
-        if analysis:
-            patch["big_idea"] = analysis.get("big_idea")
-            patch["scriptures"] = analysis.get("scriptures") or []
-            patch["themes"] = analysis.get("themes") or []
-            patch["quotes"] = analysis.get("quotes") or []
-        sb.table("sermons").update(patch).eq("id", r["id"]).execute()
-        if analysis:
-            # save_analysis_children only inserts, and this row already has
-            # children from its first pass. Clear them so they are not doubled.
-            sb.table("word_studies").delete().eq("sermon_id", r["id"]).execute()
-            sb.table("frameworks").delete().eq("sermon_id", r["id"]).execute()
-            save_analysis_children(r["id"], analysis)
-        refreshed += 1
-        print("REFRESHED [stale live capture]:", r["title"] or "")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                vtt = fetch_captions(r["youtube_video_id"], tmp)
+                body = clean_vtt(vtt) if vtt else ""
+            if not body or LIVE_MARKER in body or len(body) <= len(r.get("body") or ""):
+                print("  stale live capture, captions not ready yet:", title)
+                continue
+            patch = {"body": body}
+            analysis = enrich(r["title"], body) if ANTHROPIC_API_KEY else None
+            if analysis:
+                patch["big_idea"] = analysis.get("big_idea")
+                patch["scriptures"] = analysis.get("scriptures") or []
+                patch["themes"] = analysis.get("themes") or []
+                patch["quotes"] = analysis.get("quotes") or []
+                # save_analysis_children only inserts, and this row already has
+                # children from its first pass. Note their ids now, insert the
+                # new ones, and only then delete the old, so a failed insert
+                # never leaves the sermon with none.
+                old_ws = [x["id"] for x in (sb.table("word_studies").select("id")
+                          .eq("sermon_id", r["id"]).execute().data or [])]
+                old_fw = [x["id"] for x in (sb.table("frameworks").select("id")
+                          .eq("sermon_id", r["id"]).execute().data or [])]
+            sb.table("sermons").update(patch).eq("id", r["id"]).execute()
+            if analysis:
+                save_analysis_children(r["id"], analysis)
+                if old_ws:
+                    sb.table("word_studies").delete().in_("id", old_ws).execute()
+                if old_fw:
+                    sb.table("frameworks").delete().in_("id", old_fw).execute()
+            refreshed += 1
+            print("REFRESHED [stale live capture]:", r["title"] or "")
+        except Exception as e:
+            print("ERROR on stale live capture:", title, repr(e))
     return refreshed
 
 
