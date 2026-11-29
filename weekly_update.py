@@ -12,6 +12,7 @@ Env vars:
   ANTHROPIC_API_KEY                     the analysis (required for enrichment)
 Optional: YT_COOKIES (path to a cookies.txt file) if YouTube throttles the host.
 """
+import datetime
 import glob
 import json
 import os
@@ -42,6 +43,10 @@ MIN_DURATION_SECONDS = 1200  # 20 minutes. The supervised backfill used 600 (10 
 # 07/12 and 08/23 Sunday services. Worship Wednesday is the music marker.
 EXCLUDE_KEYWORDS = ["official video", "lyric video", "cover song", "(cover)",
                     "worship wednesday", "trailer", "promo", "behind the scenes"]
+# The capture process saves a row while the stream is still live and ends the
+# body with this line. Nov 1 2026's 11:30 (id 1283) sat on it for four weeks.
+LIVE_MARKER = "[LIVE: transcript still being written]"
+STALE_LIVE_HOURS = 6  # a row younger than this may still be streaming. Leave it.
 ENRICH_MODEL = "claude-sonnet-4-6"  # strong + cost-effective for extraction. Change to
 # "claude-haiku-4-5" for cheaper, or "claude-opus-4-8" for maximum depth.
 
@@ -254,6 +259,48 @@ def heal_textless():
     return healed, len(rows)
 
 
+def heal_stale_live(now=None):
+    """Rows whose body still ends in LIVE_MARKER because the capture process
+    stopped writing (29 Nov 2026: id 1283 had a full-length duration, so the
+    in-loop refresh never saw it, and it had aged out of the channel listing).
+    Fetched by video id, so a failed channel listing does not matter. Rows
+    under STALE_LIVE_HOURS old are left alone: that stream may still be live.
+    The body is replaced only by a longer transcript without the marker.
+    Duration, date, series and title stay as they are."""
+    cutoff = ((now or datetime.datetime.now(datetime.timezone.utc))
+              - datetime.timedelta(hours=STALE_LIVE_HOURS)).isoformat()
+    rows = (sb.table("sermons").select("id,youtube_video_id,title,duration_seconds,body")
+            .like("body", f"%{LIVE_MARKER}%").not_.is_("youtube_video_id", "null")
+            .lt("created_at", cutoff)
+            .order("preached_date", desc=True).limit(25).execute().data)
+    refreshed = 0
+    for r in rows:
+        title = (r["title"] or "")[:60]
+        with tempfile.TemporaryDirectory() as tmp:
+            vtt = fetch_captions(r["youtube_video_id"], tmp)
+            body = clean_vtt(vtt) if vtt else ""
+        if not body or LIVE_MARKER in body or len(body) <= len(r.get("body") or ""):
+            print("  stale live capture, captions not ready yet:", title)
+            continue
+        patch = {"body": body}
+        analysis = enrich(r["title"], body) if ANTHROPIC_API_KEY else None
+        if analysis:
+            patch["big_idea"] = analysis.get("big_idea")
+            patch["scriptures"] = analysis.get("scriptures") or []
+            patch["themes"] = analysis.get("themes") or []
+            patch["quotes"] = analysis.get("quotes") or []
+        sb.table("sermons").update(patch).eq("id", r["id"]).execute()
+        if analysis:
+            # save_analysis_children only inserts, and this row already has
+            # children from its first pass. Clear them so they are not doubled.
+            sb.table("word_studies").delete().eq("sermon_id", r["id"]).execute()
+            sb.table("frameworks").delete().eq("sermon_id", r["id"]).execute()
+            save_analysis_children(r["id"], analysis)
+        refreshed += 1
+        print("REFRESHED [stale live capture]:", r["title"] or "")
+    return refreshed
+
+
 def refresh_live_capture(sermon_id, video_id, title, dur):
     """A row saved while the stream was still live: a few seconds long, a few
     words of transcript (Oct 4 2026's 9:19 sat at 14 seconds and 292
@@ -304,11 +351,12 @@ def main():
                 filtered_titles.append((hit, title))
                 print(f"SKIPPED [matched '{hit}']:", title)
                 continue
-            existing = (sb.table("sermons").select("id,duration_seconds")
+            existing = (sb.table("sermons").select("id,duration_seconds,body")
                         .eq("youtube_video_id", vid).execute().data)
             if existing:
                 ex = existing[0]
-                if dur and (ex.get("duration_seconds") or 0) < MIN_DURATION_SECONDS <= dur:
+                if dur and ((ex.get("duration_seconds") or 0) < MIN_DURATION_SECONDS <= dur
+                            or LIVE_MARKER in (ex.get("body") or "")):
                     refreshed += refresh_live_capture(ex["id"], vid, title, dur)
                 skip_existing += 1
                 continue
@@ -374,8 +422,11 @@ def main():
     print("\nRetrying sermons still missing a transcript:")
     healed, pending = heal_textless()
 
+    print("\nRetrying sermons still ending in the live-capture marker:")
+    stale_live = heal_stale_live()
+
     print(f"\nWeekly run complete. checked={checked} added={added} " 
-          f"saved_without_text={skip_nocaps} healed={healed} refreshed_live={refreshed} " 
+          f"saved_without_text={skip_nocaps} healed={healed} refreshed_live={refreshed} stale_live={stale_live} " 
           f"skipped_existing={skip_existing} skipped_filtered={skip_filtered} " 
           f"errored={errored}")
 
