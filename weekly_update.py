@@ -351,12 +351,11 @@ def main():
                 filtered_titles.append((hit, title))
                 print(f"SKIPPED [matched '{hit}']:", title)
                 continue
-            existing = (sb.table("sermons").select("id,duration_seconds,body")
+            existing = (sb.table("sermons").select("id,duration_seconds")
                         .eq("youtube_video_id", vid).execute().data)
             if existing:
                 ex = existing[0]
-                if dur and ((ex.get("duration_seconds") or 0) < MIN_DURATION_SECONDS <= dur
-                            or LIVE_MARKER in (ex.get("body") or "")):
+                if dur and (ex.get("duration_seconds") or 0) < MIN_DURATION_SECONDS <= dur:
                     refreshed += refresh_live_capture(ex["id"], vid, title, dur)
                 skip_existing += 1
                 continue
