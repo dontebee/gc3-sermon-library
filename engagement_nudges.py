@@ -335,6 +335,11 @@ def pco_get(path, params=None):
     return r.json()
 
 
+# How far back every incremental sync re-reads, by received date. Long enough
+# for a bank gift to clear and for a late batch of checks to be entered.
+RESYNC_DAYS = 21
+
+
 def sync_gifts():
     """Upsert PCO donations into giving_gifts. Full walk when empty, then a
     recent overlap walk (upsert makes overlap harmless)."""
@@ -394,9 +399,18 @@ def sync_gifts():
         if batch:
             sb.table("giving_gifts").upsert(batch, on_conflict="pco_donation_id").execute()
             added += sum(1 for b in batch if b["pco_donation_id"] not in known)
-        # Incremental mode: once a whole page is already known, we are caught up.
+        # Incremental mode: walk back RESYNC_DAYS of received dates every run,
+        # not just until a page is all known. A bank gift sits "pending" for
+        # days and is skipped above; by the time it clears, newer gifts sit on
+        # top of it, so stopping at the first known page never went back for
+        # it. Checks and cash entered in a batch land with an older date the
+        # same way. Found 30 Nov 2026: 12 Heart for the House gifts ($4,459)
+        # since 16 Nov were in Planning Center and not here. Upsert makes the
+        # overlap harmless.
         if not full_backfill and all_known:
-            stop = True
+            oldest = min((parse_ts((d.get("attributes") or {}).get("received_at")) for d in items), default=None, key=lambda t: t or NOW)
+            if oldest is None or oldest < NOW - timedelta(days=RESYNC_DAYS):
+                stop = True
         offset += 100
         if not data.get("links", {}).get("next"):
             break
