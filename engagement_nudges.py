@@ -340,6 +340,18 @@ def sync_gifts():
     recent overlap walk (upsert makes overlap harmless)."""
     existing = fetch_all("giving_gifts", "pco_donation_id,pco_person_id,donor_email,donor_name")
     known = {g["pco_donation_id"] for g in existing}
+    # Who each person is, from the gifts we already have. Giving never sends a
+    # name or an address, so a repeat giver's new gift is stamped with what an
+    # earlier gift already learned from People. Without this every new gift
+    # landed blank, and donor_identity() below skipped the person because an
+    # older row had both (found 30 Nov 2026: 10 of 144 gifts in a week named).
+    identity = {}
+    for g in existing:
+        pid = g.get("pco_person_id")
+        if not pid:
+            continue
+        name, email = identity.get(pid, (None, None))
+        identity[pid] = (name or g.get("donor_name"), email or g.get("donor_email"))
     full_backfill = not existing
     print(f"Giving: syncing donations from Planning Center ({'full backfill' if full_backfill else 'recent window'})...")
 
@@ -363,13 +375,18 @@ def sync_gifts():
                 continue
             pid = (((d.get("relationships") or {}).get("person") or {}).get("data") or {}).get("id")
             person = people.get(pid, {}).get("attributes", {}) if pid else {}
-            name = " ".join(x for x in (person.get("first_name"), person.get("last_name")) if x) or None
+            giving_name = " ".join(x for x in (person.get("first_name"), person.get("last_name")) if x) or None
+            known_name, known_email = identity.get(pid, (None, None)) if pid else (None, None)
             if d["id"] not in known:
                 all_known = False
+            # Both columns on every row, so a re-synced gift never has its
+            # name or address overwritten with nothing (the recent-window walk
+            # re-upserts the newest gifts every day).
             batch.append({
                 "pco_donation_id": d["id"],
                 "pco_person_id": pid,
-                "donor_name": name,
+                "donor_name": known_name or giving_name,
+                "donor_email": known_email,
                 "amount_cents": a.get("amount_cents") or 0,
                 "received_at": a.get("received_at") or a.get("created_at"),
                 "recurring": (a.get("payment_method") or "") == "recurring" or bool(a.get("recurring")),
