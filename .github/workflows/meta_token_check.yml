@@ -1,0 +1,20 @@
+name: Meta token check (read-only)
+
+on:
+  push:
+    branches: [claude/meta-token-check]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      # Prints the token's metadata only, never the token.
+      - name: Inspect META_ACCESS_TOKEN
+        env:
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+        run: python meta_token_check.py
