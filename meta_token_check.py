@@ -1,6 +1,6 @@
 """Read-only check of META_ACCESS_TOKEN: who it belongs to and what it may do.
 
-Prints metadata only (app, user type, scopes, validity, Page count). Never
+Prints metadata only (rerun 2) (app, user type, scopes, validity, Page count). Never
 prints the token. Talks to Meta and nothing else; writes nothing.
 """
 import os
