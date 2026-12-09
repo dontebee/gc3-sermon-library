@@ -126,10 +126,19 @@ def yt(args):
 
 
 def recent_videos():
+    """List the channel's recent uploads and streams from the tab pages alone.
+
+    --flat-playlist reads only the channel's listing, never each video's
+    player. The player is what YouTube bot-checks on GitHub's runner IPs
+    ("Sign in to confirm you're not a bot"), and a full --dump-json asks for
+    it for every video: from Nov 16 to Dec 8 2026 every run listed nothing
+    and failed, though nothing was missing from the library. The full details
+    are now fetched in video_details() only for a video the library lacks.
+    """
     out, seen = [], set()
     last_stderr = ""
     for tab in TABS:
-        res = yt(["--dump-json", "--playlist-end", str(RECENT_LIMIT), CHANNEL + tab])
+        res = yt(["--flat-playlist", "--dump-json", "--playlist-end", str(RECENT_LIMIT), CHANNEL + tab])
         last_stderr = res.stderr or last_stderr
         for line in (res.stdout or "").splitlines():
             line = line.strip()
@@ -148,6 +157,24 @@ def recent_videos():
         for ln in (last_stderr or "").strip().splitlines()[-3:]:
             print("  yt-dlp:", ln)
     return out
+
+
+def video_details(video_id):
+    """Full metadata for one video (availability, start time, duration).
+
+    Returns None when YouTube refuses it, which on the runner is usually the
+    bot check. The caller treats that as a real gap: a sermon the library
+    does not have and this run could not add.
+    """
+    res = yt(["--dump-json", "--no-playlist", f"https://www.youtube.com/watch?v={video_id}"])
+    for line in (res.stdout or "").splitlines():
+        try:
+            return json.loads(line)
+        except json.JSONDecodeError:
+            continue
+    for ln in (res.stderr or "").strip().splitlines()[-2:]:
+        print("  yt-dlp:", ln)
+    return None
 
 
 def clean_vtt(path):
@@ -341,17 +368,15 @@ def main():
     checked = added = skip_existing = skip_filtered = skip_nocaps = errored = 0
     refreshed = 0
     filtered_titles = []
+    blocked = []  # (id, title) of videos the library lacks and YouTube would not describe
     for d in recent_videos():
         checked += 1
         try:
             vid = d.get("id")
             title = (d.get("title") or "").strip()
             dur = d.get("duration") or 0
-            avail = d.get("availability")
-            if avail and avail != "public":
-                skip_filtered += 1
-                print(f"SKIPPED [not public: {avail}]:", title)
-                continue
+            # The flat listing has the title and usually the duration, enough
+            # to filter and to match the library without touching the player.
             if dur and dur < MIN_DURATION_SECONDS:
                 skip_filtered += 1
                 print(f"SKIPPED [{int(dur) // 60}m, under the {MIN_DURATION_SECONDS // 60}m floor]:", title)
@@ -369,6 +394,23 @@ def main():
                 if dur and (ex.get("duration_seconds") or 0) < MIN_DURATION_SECONDS <= dur:
                     refreshed += refresh_live_capture(ex["id"], vid, title, dur)
                 skip_existing += 1
+                continue
+            full = video_details(vid)
+            if full is None:
+                blocked.append((vid, title))
+                print("NOT IN THE LIBRARY, and YouTube refused its details:", title)
+                continue
+            d = full
+            title = (d.get("title") or title).strip()
+            dur = d.get("duration") or dur
+            avail = d.get("availability")
+            if avail and avail != "public":
+                skip_filtered += 1
+                print(f"SKIPPED [not public: {avail}]:", title)
+                continue
+            if dur and dur < MIN_DURATION_SECONDS:
+                skip_filtered += 1
+                print(f"SKIPPED [{int(dur) // 60}m, under the {MIN_DURATION_SECONDS // 60}m floor]:", title)
                 continue
             # No captions used to mean the sermon was dropped entirely and forgotten.
             # Save it text-less instead: it shows on the calendar immediately, and
@@ -463,6 +505,19 @@ def main():
         print("\nFAILING LOUDLY: YouTube returned nothing, so this run verified nothing.")
         print("Fix options: run `python weekly_update.py` from a residential IP to catch up,")
         print("and/or set the YT_COOKIES secret (see weekly.yml) so the runner can list videos.")
+        sys.exit(1)
+
+    # The listing worked but a recent video the library lacks could not be
+    # read. That is a sermon really missing from the calendar, so it fails
+    # too, naming it. A week where every recent video is already in the
+    # library (the usual case, since Sunday's live capture files them) passes.
+    if blocked:
+        print(f"\nFAILING LOUDLY: {len(blocked)} recent video(s) are not in the library and")
+        print("YouTube blocked this runner from reading them:")
+        for vid, t in blocked:
+            print(f"  {vid}  {t}")
+        print("Fix: refresh the YT_COOKIES secret (see weekly.yml), or run")
+        print("`python weekly_update.py` from a home connection to add them.")
         sys.exit(1)
 
 
