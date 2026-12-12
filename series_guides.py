@@ -335,7 +335,7 @@ def main():
             ids = [i for i in (prev.get("personal_asset_id"), prev.get("tribe_asset_id")) if i]
             drafts = (sb.table("series_assets").select("id").in_("id", ids).eq("published", False)
                       .execute().data or []) if ids else []
-            if drafts and len(drafts) == len(ids) == 2 and not problems:
+            if drafts and len(ids) == 2 and not problems:
                 print(f"- {s['title']}: up to date, draft passes the rule, going live")
                 if not DRY_RUN:
                     sb.table("series_assets").update(
