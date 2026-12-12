@@ -30,8 +30,10 @@ What legitimately lives here:
   to target the house)
 - the daily series guides (`series_guides.py`): the Personal Guide and Tribe
   Guide PDFs on the Sermon Calendar, printed straight from GrowthTrack's course
-  packs (`gt_el_lessons.pack`) and filed in the Studio **unpublished**. It
-  writes no copy of its own, so the booklet and the course are the same words:
+  packs (`gt_el_lessons.pack`). A guide that prints cleanly with every Sunday
+  of the series so far in it goes **live** on its series page on its own (PD,
+  12 Dec 2026: "Yes, they should all go live"); one missing a week is filed
+  unpublished with the reason. It writes no copy of its own, so the booklet and the course are the same words:
   fix a lesson in GrowthTrack and the next run reprints the guide. It sends
   nothing to anyone.
 - the Friday setlist graphic (`setlist_graphic.py`): reads the coming week's
