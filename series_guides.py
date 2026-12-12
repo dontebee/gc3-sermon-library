@@ -90,6 +90,14 @@ def month_span(a, b):
 # Mirrors gc3-intranet/src/lib/series-match.ts so the guide never disagrees
 # with the Sermon Calendar: pin first, then alias inside the window (padded
 # three days), then an untagged message inside exactly one series window.
+#
+# Amended 12 Dec 2026, to catch up with that file's 5 Dec amendment: a
+# SUNDAY tagged with a name nobody aliased ("Thanksgiving", "Advent", "Hope,
+# Joy, Peace, and Love": the weekly pull's guesses) counts as untagged, so it
+# joins the series it sits inside. Without this, eight Sundays from Chose,
+# Thanks Giving and The Gift Exchange were printed as one-off guides into the
+# Studio Inbox (PD, 12 Dec 2026: "Fix and clear"). "Standalone" and weekday
+# tags still stay off.
 
 def match(series, alias_to, pin_to, sermon):
     sid = pin_to.get(sermon["id"])
@@ -100,12 +108,16 @@ def match(series, alias_to, pin_to, sermon):
         return None
     pad = dt.timedelta(days=3)
     by_id = {s["id"]: s for s in series}
-    if sermon.get("series"):
-        cand = alias_to.get(sermon["series"])
-        w = by_id.get(cand)
-        if w and d(w["starts_on"]) - pad <= when <= d(w["ends_on"]) + pad:
-            return cand
-        return None
+    tag = sermon.get("series")
+    if tag:
+        if tag in alias_to:
+            w = by_id.get(alias_to[tag])
+            if w and d(w["starts_on"]) - pad <= when <= d(w["ends_on"]) + pad:
+                return alias_to[tag]
+            return None
+        guessed = tag.strip().lower() != "standalone" and when.weekday() == 6
+        if not guessed:
+            return None
     inside = [s["id"] for s in series if d(s["starts_on"]) <= when <= d(s["ends_on"])]
     return inside[0] if len(inside) == 1 else None
 
