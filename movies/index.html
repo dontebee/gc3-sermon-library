@@ -337,7 +337,8 @@ const OWN_W=0.35, OWN_VALUE=0.3, OWN_LOVED_BONUS=0.3;
 const LOVED_W=0.8, LOVED_VALUE=2;
 // Subtitles are a real cost for some people. This is a thumb on the scale, not a ban:
 // a foreign film has to be markedly better than an English one to earn a slot.
-const LANG_PEN={rarely:1.2,sometimes:0.5,freely:0};
+// never: PD, Dec 12 2026: "I'm not a fan of subtitles" - sinks foreign-language films below every English pick
+const LANG_PEN={never:99,rarely:1.2,sometimes:0.5,freely:0};
 const langPref=()=>state.settings.langPref||'rarely';
 const langPenalty=m=>{
   const l=m.original_language||m.l;
@@ -1058,6 +1059,7 @@ function renderSettings(v){
   '<div class="storeopts"><label><input type="checkbox" data-act="ownedSignal"'+(state.settings.ownedSignal!==false?' checked':'')+'> Let my collection nudge the picks</label></div>'+
   '<div class="row" style="margin-top:12px"><label class="note" for="langSel">Foreign-language films:</label>'+
   '<select id="langSel" data-act="langPref" style="width:auto">'+
+    '<option value="never"'+(langPref()==='never'?' selected':'')+'>Never \u2014 no subtitles</option>'+
     '<option value="rarely"'+(langPref()==='rarely'?' selected':'')+'>Rarely \u2014 only if outstanding</option>'+
     '<option value="sometimes"'+(langPref()==='sometimes'?' selected':'')+'>Sometimes</option>'+
     '<option value="freely"'+(langPref()==='freely'?' selected':'')+'>No preference</option>'+
