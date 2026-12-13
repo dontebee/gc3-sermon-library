@@ -335,6 +335,8 @@ const FACT_TTL=45*DAY, FACT_CAP=2400;
 const OWN_W=0.35, OWN_VALUE=0.3, OWN_LOVED_BONUS=0.3;
 // "I loved it" without a number: weaker than a score, much stronger than owning it.
 const LOVED_W=0.8, LOVED_VALUE=2;
+// "terrible", "not my thing": a dislike in his own words, without a number. Counts against.
+const DISLIKED_W=1, DISLIKED_VALUE=-2.5;
 // Subtitles are a real cost for some people. This is a thumb on the scale, not a ban:
 // a foreign film has to be markedly better than an English one to earn a slot.
 // never: PD, Dec 12 2026: "I'm not a fan of subtitles" - sinks foreign-language films below every English pick
@@ -437,7 +439,7 @@ async function movieFacts(id){
 const studyable=()=>{
   const useOwned=state.settings.ownedSignal!==false;
   return Object.values(state.movies)
-    .filter(m=>(m.rating!=null||m.loved||(useOwned&&m.owned))&&!state.facts[m.id]);
+    .filter(m=>(m.rating!=null||m.loved||m.disliked||(useOwned&&m.owned))&&!state.facts[m.id]);
 };
 const needsStudy=()=>studyable().length;
 
@@ -480,6 +482,7 @@ function tasteVector(){
     // are always fewer of them - without this they get shrunk into irrelevance.
     if(m.rating!=null)docs.push({m:m,wt:m.rating<=2?1.6:(m.rating<=3?1.3:1),rated:true});
     else if(m.loved)docs.push({m:m,wt:LOVED_W,rated:false,loved:true});
+    else if(m.disliked)docs.push({m:m,wt:DISLIKED_W,rated:false,disliked:true});
     else if(useOwned&&m.owned)docs.push({m:m,wt:OWN_W,rated:false});
   }
   const rd=docs.filter(d=>d.rated);
@@ -491,7 +494,7 @@ function tasteVector(){
   for(const d of docs){
     const m=d.m;
     // an unrated film you own reads as a quiet yes; a rated one speaks for itself
-    const base=d.rated?(m.rating-centre):(d.loved?LOVED_VALUE:OWN_VALUE);
+    const base=d.rated?(m.rating-centre):(d.loved?LOVED_VALUE:(d.disliked?DISLIKED_VALUE:OWN_VALUE));
     const bonus=(d.rated&&m.owned&&m.rating>=8)?OWN_LOVED_BONUS:0;   // loved AND bought
     for(const f of featuresOf(state.facts[m.id])){
       const ch=CHAN[f[0]]||'all';
@@ -1389,6 +1392,7 @@ async function resolvePending(){
       if(r){
         if(p.rating!=null&&r.rating==null)r.rating=p.rating;
         if(p.loved)r.loved=true;
+        if(p.disliked){r.disliked=true;r.dismissed=true;}
         if(p.note&&!(r.note||'').trim())r.note=p.note;
         if(!r.source)r.source=p.source;
         r.updatedAt=Date.now();
