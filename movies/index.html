@@ -42,7 +42,7 @@ h2:first-child{margin-top:4px}
 .poster .noimg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:34px}
 .badges{position:absolute;top:6px;left:6px;display:flex;gap:4px;flex-wrap:wrap}
 .badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(13,15,20,.85)}
-.badge.own{color:var(--good)} .badge.wl{color:var(--accent2)} .badge.tm{color:var(--gold)}
+.badge.own{color:var(--good)} .badge.wl{color:var(--accent2)} .badge.tm{color:var(--gold)} .badge.love{color:#ff7aa8}
 .cbody{padding:8px 10px 10px;display:flex;flex-direction:column;gap:6px;flex:1}
 .ctitle{font-size:14px;font-weight:650;line-height:1.25}
 .ctitle .yr{color:var(--faint);font-weight:400}
@@ -65,6 +65,9 @@ h2:first-child{margin-top:4px}
 .chip:hover{border-color:var(--faint);color:var(--text)}
 .chip.on{background:rgba(67,209,124,.15);border-color:var(--good);color:var(--good)}
 .chip.wl.on{background:rgba(79,195,247,.15);border-color:var(--accent2);color:var(--accent2)}
+.chip.love.on{background:rgba(255,122,168,.15);border-color:#ff7aa8;color:#ff7aa8}
+.gbtn{display:inline-flex;align-items:center;gap:8px;background:#fff;color:#1f1f1f;font-weight:700;padding:10px 16px;border-radius:10px}
+.cloudbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
 .chip.x:hover{border-color:var(--bad);color:var(--bad)}
 .btn{display:inline-block;background:var(--accent);color:#fff;font-weight:700;padding:10px 18px;border-radius:10px}
 .btn:hover{filter:brightness(1.1)}
@@ -126,6 +129,7 @@ h2:first-child{margin-top:4px}
 .searchbar{display:flex;gap:10px;margin-bottom:16px}
 hr.sp{border:none;border-top:1px solid var(--line);margin:22px 0}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 </head>
 <body>
 <header>
@@ -217,12 +221,13 @@ function load(){
       state.seedDone=!!s.seedDone; state.seedMissed=s.seedMissed||[];
       state.scale10=!!s.scale10; state.ratingsDone=!!s.ratingsDone;
       state.facts=s.facts||{}; state.names=s.names||{};
+      state.cloudMark=s.cloudMark||0; state.tasteNotes=s.tasteNotes||null;
     }
   }catch(e){}
   migrateScale();
   // prune records with no real interaction, and stale skips
   for(const [id,m] of Object.entries(state.movies))
-    if(m.rating==null && !m.owned && !m.watchlist && !m.dismissed && !(m.note||'').trim()) delete state.movies[id];
+    if(m.rating==null && !m.owned && !m.loved && !m.watchlist && !m.dismissed && !(m.note||'').trim()) delete state.movies[id];
   for(const [id,t] of Object.entries(state.skips)) if(Date.now()-t>45*DAY) delete state.skips[id];
   // deploy-time key: skip the setup screen entirely when the site ships with one baked in
   if(!state.settings.apiKey&&!BUILT_IN_KEY.startsWith('__'))state.settings.apiKey=BUILT_IN_KEY;
@@ -239,6 +244,7 @@ function save(){
   dirty=false;clearTimeout(saveT);saveT=null;
   try{localStorage.setItem(LS_KEY,JSON.stringify(state));}
   catch(e){ state.cache={}; try{localStorage.setItem(LS_KEY,JSON.stringify(state));}catch(e2){} }
+  syncSoon();
 }
 
 /* ============ helpers ============ */
@@ -309,14 +315,14 @@ function record(id){
   return state.movies[id];
 }
 const getRec=id=>state.movies[id]||null;
-const interacted=r=>!!r&&(r.rating!=null||r.owned||r.watchlist||r.dismissed||(r.note||'').trim()!=='');
+const interacted=r=>!!r&&(r.rating!=null||r.owned||r.loved||r.watchlist||r.dismissed||(r.note||'').trim()!=='');
 function fresh(m){
   if(interacted(getRec(m.id)))return false;
   const sk=state.skips[m.id];
   if(sk&&Date.now()-sk<30*DAY)return false;
   return true;
 }
-function touch(r){r.updatedAt=Date.now();saveSoon();syncSoon();}
+function touch(r){r.updatedAt=Date.now();saveSoon();}
 
 /* ============ deep taste model ============ */
 // Genres are a 19-word vocabulary. What actually separates one drama from another is
@@ -327,6 +333,8 @@ const FACT_TTL=45*DAY, FACT_CAP=2400;
 // carries less weight and a milder value - but it is not nothing, and it should teach
 // the model the same things a rating does: themes, film-makers, craft.
 const OWN_W=0.35, OWN_VALUE=0.3, OWN_LOVED_BONUS=0.3;
+// "I loved it" without a number: weaker than a score, much stronger than owning it.
+const LOVED_W=0.8, LOVED_VALUE=2;
 // Subtitles are a real cost for some people. This is a thumb on the scale, not a ban:
 // a foreign film has to be markedly better than an English one to earn a slot.
 const LANG_PEN={rarely:1.2,sometimes:0.5,freely:0};
@@ -428,7 +436,7 @@ async function movieFacts(id){
 const studyable=()=>{
   const useOwned=state.settings.ownedSignal!==false;
   return Object.values(state.movies)
-    .filter(m=>(m.rating!=null||(useOwned&&m.owned))&&!state.facts[m.id]);
+    .filter(m=>(m.rating!=null||m.loved||(useOwned&&m.owned))&&!state.facts[m.id]);
 };
 const needsStudy=()=>studyable().length;
 
@@ -470,6 +478,7 @@ function tasteVector(){
     // Hating something is a stronger, more considered signal than liking it, and there
     // are always fewer of them - without this they get shrunk into irrelevance.
     if(m.rating!=null)docs.push({m:m,wt:m.rating<=2?1.6:(m.rating<=3?1.3:1),rated:true});
+    else if(m.loved)docs.push({m:m,wt:LOVED_W,rated:false,loved:true});
     else if(useOwned&&m.owned)docs.push({m:m,wt:OWN_W,rated:false});
   }
   const rd=docs.filter(d=>d.rated);
@@ -481,7 +490,7 @@ function tasteVector(){
   for(const d of docs){
     const m=d.m;
     // an unrated film you own reads as a quiet yes; a rated one speaks for itself
-    const base=d.rated?(m.rating-centre):OWN_VALUE;
+    const base=d.rated?(m.rating-centre):(d.loved?LOVED_VALUE:OWN_VALUE);
     const bonus=(d.rated&&m.owned&&m.rating>=8)?OWN_LOVED_BONUS:0;   // loved AND bought
     for(const f of featuresOf(state.facts[m.id])){
       const ch=CHAN[f[0]]||'all';
@@ -766,6 +775,7 @@ function posterHTML(m){
   const p=m.poster_path||m.poster;
   const r=getRec(m.id);
   let badges='';
+  if(r&&r.loved)badges+='<span class="badge love">♥ LOVED</span>';
   if(r&&r.owned)badges+='<span class="badge own">OWNED</span>';
   if(r&&r.watchlist)badges+='<span class="badge wl">WATCHLIST</span>';
   const va=m.vote_average||m.vote;
@@ -814,8 +824,17 @@ function render(){
   else renderSettings(v);
 }
 
+function tasteNotesHTML(){
+  const t=state.tasteNotes;
+  if(!t||!((t.quotes||[]).length||(t.summary||[]).length))return '';
+  return '<div class="panel" style="margin-bottom:16px"><h3>What you’ve told me</h3>'+
+    '<p class="note">From our conversation on '+esc(t.said_on||'')+'</p>'+
+    '<ul style="margin:8px 0 0 18px">'+(t.summary||[]).map(x=>'<li>'+esc(x)+'</li>').join('')+
+    (t.quotes||[]).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>';
+}
 function setupHTML(){
   return '<div class="hero"><h1>Welcome to Marquee 🍿</h1>'+
+  (sbUser?'<p class="note">'+esc(cloudLabel())+'</p>':'<div class="row" style="margin:6px 0 14px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Already use Marquee? Sign in with Google</button></div>')+
   '<p>Your personal movie shelf: rate what you’ve seen, mark what you own, and get picks chosen for <b>your</b> taste — refreshed every day, including hidden gems you’d otherwise miss.</p></div>'+
   '<div class="panel"><h3>One quick setup step (free, ~2 minutes)</h3>'+
   '<p>Marquee looks up posters, details and recommendations from <b>TMDB</b> (The Movie Database — the open version of IMDb). You need your own free key:</p>'+
@@ -824,7 +843,7 @@ function setupHTML(){
   '<li>Copy the <b>API Key</b> and paste it below</li></ol>'+
   '<div class="row"><input id="keyInput" style="max-width:420px" placeholder="Paste your TMDB API key here" autocomplete="off">'+
   '<button class="btn" data-act="saveKey">Save &amp; test</button></div>'+
-  '<p class="note">Your key and all your ratings stay in this browser — nothing is sent anywhere except to TMDB to look up movies.</p></div>';
+  '<p class="note">Once you sign in with Google, your key and your ratings are saved to your own database, so you only do this once.</p></div>';
 }
 
 async function renderTonight(v){
@@ -835,7 +854,7 @@ async function renderTonight(v){
     '<div class="panel" style="margin-bottom:20px;border-color:var(--accent)"><h3>📀 Your collection is ready to load</h3>'+
     '<p>The movie lists you gave me — <b>'+SEED_LIBRARY[0].titles.length+' from Google Play / YouTube</b> and <b>'+SEED_LIBRARY[1].titles.length+' from Apple TV</b> — are built into this site. One tap and I’ll match them all and put them on your shelf, marked with where you own them. Takes a few minutes; keep this tab open.</p>'+
     '<div class="row" style="margin-top:10px"><button class="btn" id="seedBtn" data-act="loadSeed">Load my collection ('+SEED_TOTAL+' movies)</button><span class="note" id="seedProg">'+(seedRunning?'Still working — hang tight…':'')+'</span></div></div>':'';
-  const ratingsBanner=(!state.ratingsDone)?
+  const ratingsBanner=(!state.ratingsDone&&!sbUser)?
     '<div class="panel" style="margin-bottom:20px;border-color:var(--gold)"><h3>⭐ Your ratings are ready to load</h3>'+
     '<p>The '+SEED_RATINGS.length+' movies you scored for me — from <b>The Pursuit of Happyness</b> at the top down to the ones you thought were just OK — are built in. One tap puts every score on your shelf, and the picks retune around them immediately.</p>'+
     '<div class="row" style="margin-top:10px"><button class="btn" id="ratingsBtn" data-act="loadRatings">Load my ratings ('+SEED_RATINGS.length+' movies)</button><span class="note" id="ratingsProg">'+(ratingsRunning?'Still working — hang tight…':'')+'</span></div></div>':'';
@@ -845,7 +864,7 @@ async function renderTonight(v){
     '<div class="panel" style="margin-bottom:20px;border-color:var(--accent2)">'+
     '<p class="note" id="studyProg">\u1f9e0 Reading the themes, film-makers and craft behind your ratings'+
     (nStudy?' \u2014 '+nStudy+' to go':'')+'\u2026</p></div>':'';
-  v.innerHTML=studyBanner+ratingsBanner+seedBanner+
+  v.innerHTML=cloudPanelHTML()+studyBanner+ratingsBanner+seedBanner+
     '<div class="hero"><h1>'+(learning?'Let’s learn your taste 🎯':'Tonight’s picks 🍿')+'</h1>'+
     '<p>'+(learning
       ?'Rate a few movies you’ve already seen (just tap the stars — that’s it). After 3 or so ratings I can start picking movies <b>for you</b>.'
@@ -906,7 +925,7 @@ let shelfFilter='all',shelfSort='recent';
 function renderShelf(v){
   const all=Object.values(state.movies).filter(interacted);
   const f={
-    all:m=>!m.dismissed, rated:m=>m.rating!=null, owned:m=>m.owned,
+    all:m=>!m.dismissed, rated:m=>m.rating!=null, loved:m=>m.loved, owned:m=>m.owned,
     watchlist:m=>m.watchlist, hidden:m=>m.dismissed
   }[shelfFilter];
   let list=all.filter(f);
@@ -922,6 +941,7 @@ function renderShelf(v){
     '<div class="filters">'+
       chip('all','All',all.filter(m=>!m.dismissed).length)+
       chip('rated','Rated',all.filter(m=>m.rating!=null).length)+
+      chip('loved','Loved',all.filter(m=>m.loved).length)+
       chip('owned','Owned',all.filter(m=>m.owned).length)+
       chip('watchlist','Watchlist',all.filter(m=>m.watchlist).length)+
       chip('hidden','Not for me',all.filter(m=>m.dismissed).length)+
@@ -996,7 +1016,7 @@ function renderTaste(v){
   const dec={};
   all.forEach(m=>{
     if(!m.year)return;
-    const wgt=m.rating>=8?1:(m.rating==null&&m.owned?0.3:0);
+    const wgt=m.rating>=8?1:(m.rating==null&&m.loved?0.8:(m.rating==null&&m.owned?0.3:0));
     if(!wgt)return;
     const d=m.year.slice(0,3)+'0s';
     dec[d]=(dec[d]||0)+wgt;
@@ -1008,9 +1028,11 @@ function renderTaste(v){
   v.innerHTML='<h2>Your taste profile</h2><div class="sub">What your ratings and your collection tell me — this is exactly what drives your picks</div>'+
     '<div class="statrow">'+
       '<div class="stat"><b>'+rated.length+'</b><span>rated</span></div>'+
+      '<div class="stat"><b>'+all.filter(m=>m.loved).length+'</b><span>loved</span></div>'+
       '<div class="stat"><b>'+all.filter(m=>m.owned).length+'</b><span>owned</span></div>'+
       '<div class="stat"><b>'+all.filter(m=>m.watchlist).length+'</b><span>on watchlist</span></div>'+
       '<div class="stat"><b>'+avg+'</b><span>avg score (of 10)</span></div></div>'+
+    tasteNotesHTML()+
     (rated.length<3&&all.filter(m=>m.owned).length<10?'<div class="empty">Rate at least 3 movies (or load your collection) and your profile appears here.</div>':
     '<div class="panel"><h3>What you love</h3>'+(pos.length?pos.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,maxW,false)).join(''):'<p>Rate more movies 8–10.</p>')+
     (neg.length?'<h3 style="margin-top:16px">Not really your thing</h3>'+neg.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,minW,true)).join(''):'')+
@@ -1069,18 +1091,18 @@ function renderSettings(v){
   '<div class="row"><button class="btn" data-act="briefing">📋 Copy my taste briefing</button></div>'+
   '<textarea id="briefBox" rows="8" style="display:none;margin-top:10px" readonly></textarea></div>'+
 
-  '<hr class="sp"><div class="panel"><h3>Save to the repo 🗂️</h3>'+
-  '<p>Your library lives in this browser by default, which means a cleared cache loses it. Point it at the git repo and every rating, note and sub-score is committed to <code>movies/data/library.json</code> - durable, versioned, and readable from any device.</p>'+
-  '<p class="note">Reading needs nothing. Saving needs a GitHub token with <b>Contents: read and write</b> on this repo (<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">create one here</a>). It is stored only in this browser - never committed, never in the page.</p>'+
-  '<div class="row"><input id="ghTok" style="max-width:380px" type="password" placeholder="github_pat_..." value="'+esc(state.settings.ghToken||'')+'" autocomplete="off">'+
-  '<button class="btn" data-act="saveTok">Save token</button></div>'+
-  '<div class="row" style="margin-top:10px"><button class="btn" data-act="push">⬆ Save library to repo</button>'+
-  '<button class="btn ghost" data-act="pull">⬇ Load from repo</button>'+
-  '<span class="note" id="syncStat">'+esc(lastSync||(ghToken()?'Auto-saves a few seconds after each change':'No token yet - saving is off'))+'</span></div>'+
-  '<p class="note">Note: this repo is public, so anything saved here is publicly readable. Say the word and I will move it to a private repo instead.</p></div>'+
+  '<hr class="sp"><div class="panel"><h3>Your database</h3>'+
+  (sbUser?
+    '<p>Signed in as <b>'+esc(sbUser.email||'')+'</b>. Every change saves to your database a few seconds after you make it, and shows up on any device where you sign in.</p>'+
+    '<div class="row" style="margin-top:10px"><button class="btn" data-act="syncNow">Sync now</button>'+
+    '<button class="btn ghost" data-act="signout">Sign out</button></div>'+
+    (pendingLeft?'<p class="note">'+pendingLeft+' saved titles couldn’t be matched yet. They stay in the database and are tried again next time.</p>':'')
+   :'<p>Right now your ratings live only in this browser. Sign in with Google to save them to your own database for good.</p>'+
+    '<div class="row" style="margin-top:10px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Sign in with Google</button></div>')+
+  '<p class="note" id="syncStat">'+esc(cloudLabel())+'</p></div>'+
 
   '<hr class="sp"><div class="panel"><h3>Backup</h3>'+
-  '<p>Your shelf lives in this browser. Export a backup now and then (or to move to a new phone/computer).</p>'+
+  '<p>Your shelf is saved in your database once you sign in. You can still download a copy of it here.</p>'+
   '<div class="row"><button class="btn ghost" data-act="export">⬇ Export backup</button>'+
   '<label class="btn ghost" style="cursor:pointer">⬆ Restore backup<input id="importFile" type="file" accept=".json" style="display:none"></label>'+
   '<button class="btn ghost" style="color:var(--bad)" data-act="wipe">Erase everything</button></div></div>';
@@ -1215,23 +1237,125 @@ function bulkAdd(){
   $('#bulkOut').innerHTML='<p class="note">Done — they’re on your shelf under <b>My Movies → Owned</b>. Rate the ones you love so I can learn from them!</p>';
 }
 
-/* ============ repo sync ============ */
-// The browser is not a safe home for years of ratings. This makes the git repo the
-// store of record: reads are public, writes use a token that lives only in this
-// browser and is never written into the file or the deployed page.
-const GH={owner:'dontebee',repo:'gc3-sermon-library',path:'movies/data/library.json',branch:'main'};
-const RAW='https://raw.githubusercontent.com/'+GH.owner+'/'+GH.repo+'/'+GH.branch+'/'+GH.path;
-const b64=str=>btoa(String.fromCharCode.apply(null,new TextEncoder().encode(str)));
-const ghToken=()=>(state.settings.ghToken||'').trim();
-let syncTimer=null,syncing=false,lastSync='';
-
-function libraryPayload(){
-  // deliberately excludes facts (re-derivable) and every secret
-  const st=state.settings;
-  return {v:1,updated:new Date().toISOString(),
-    note:'Marquee library - written by the app. Never contains API keys or tokens.',
-    settings:{region:st.region,langPref:st.langPref,eraPref:st.eraPref,ownedSignal:st.ownedSignal},
-    scale10:true,movies:state.movies,skips:state.skips};
+/* ============ your database (Supabase) ============ */
+// The browser is not a safe home for years of ratings: a cleared cache or a new phone
+// lost them once. Every rating, loved title, owned film, note and skip now lives in
+// PD's own Supabase database (gc3-sermon-library project, tables marquee_*), which
+// only his own Google accounts can read or write. The browser copy is just a cache.
+const SB_URL='https://eibrykdamgyoylnqknao.supabase.co';
+const SB_KEY='sb_publishable_nbdBW4joMJcL9TqYG2EKyg_L7qDSKI1';   // publishable: safe in a page; the tables check who is signed in
+let sb=null,sbUser=null,cloudReady=false,syncTimer=null,syncing=false,lastSync='',lastMetaJson='',pendingLeft=0;
+const dirtyIds=new Set();
+function sbInit(){
+  if(sb||!window.supabase)return;
+  sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:'pkce'}});
+  sb.auth.onAuthStateChange((ev,session)=>{
+    const was=sbUser&&sbUser.id;
+    sbUser=(session&&session.user)||null;
+    if(!sbUser)cloudReady=false;
+    if(sbUser&&sbUser.id!==was)setTimeout(cloudSync,0);
+    render();
+  });
+}
+async function signIn(){
+  if(!sb){toast('Couldn’t reach your database. Check your connection and try again.');return;}
+  const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}});
+  if(error)toast(error.message);
+}
+async function signOut(){
+  if(sb)await sb.auth.signOut();
+  sbUser=null;cloudReady=false;render();
+  toast('Signed out. Your shelf stays saved in your database.');
+}
+function setSyncStat(t){lastSync=t;const el=$('#syncStat');if(el)el.textContent=t;}
+const cloudLabel=()=>sbUser?(lastSync||'Saved to your database'):'Not signed in: ratings are only in this browser';
+function rowOf(r){
+  return {tmdb_id:r.id,title:r.title||null,year:r.year||null,
+    rating:r.rating==null?null:Math.max(1,Math.min(10,Math.round(r.rating))),
+    loved:!!r.loved,owned:!!r.owned,note:(r.note||'').trim()||null,data:r,updated_at:r.updatedAt||Date.now()};
+}
+function metaRows(){
+  const st=state.settings,now=Date.now();
+  return [{key:'settings',value:{apiKey:st.apiKey||'',region:st.region,langPref:st.langPref,eraPref:st.eraPref,ownedSignal:st.ownedSignal},updated_at:now},
+          {key:'skips',value:state.skips||{},updated_at:now}];
+}
+function syncSoon(){
+  if(!sbUser||!cloudReady)return;
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(()=>pushCloud(true),2500);
+}
+async function pushCloud(quiet){
+  if(!sbUser||!cloudReady)return false;
+  if(syncing){syncSoon();return false;}
+  syncing=true;
+  const mark=state.cloudMark||0;
+  let newMark=mark;
+  try{
+    const ids=new Set(dirtyIds);
+    for(const r of Object.values(state.movies))if((r.updatedAt||0)>mark)ids.add(r.id);
+    const rows=[...ids].map(id=>state.movies[id]).filter(Boolean).map(rowOf);
+    for(let i=0;i<rows.length;i+=200){
+      const {error}=await sb.from('marquee_movies').upsert(rows.slice(i,i+200),{onConflict:'tmdb_id'});
+      if(error)throw error;
+    }
+    for(const r of rows)newMark=Math.max(newMark,r.updated_at||0);
+    dirtyIds.clear();
+    const mrows=metaRows(),mj=JSON.stringify(mrows.map(m=>m.value));
+    if(mj!==lastMetaJson){
+      const {error}=await sb.from('marquee_meta').upsert(mrows,{onConflict:'key'});
+      if(error)throw error;
+      lastMetaJson=mj;
+    }
+    state.cloudMark=newMark;
+    try{localStorage.setItem(LS_KEY,JSON.stringify(state));}catch(e){}
+    setSyncStat('Saved to your database '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' ✓');
+    if(!quiet)toast('Saved to your database ✓');
+    syncing=false;return true;
+  }catch(e){
+    syncing=false;
+    setSyncStat('Not saved yet ('+(e.message||e)+'). Trying again shortly.');
+    if(!quiet)toast('Couldn’t save: '+(e.message||e));
+    clearTimeout(syncTimer);syncTimer=setTimeout(()=>pushCloud(true),20000);
+    return false;
+  }
+}
+// Pull everything, keep whichever copy of each film is newer, then send up whatever
+// this browser has that the database lacks. That last step is what rescues ratings
+// left behind on a phone: sign in there once and they are saved for good.
+async function cloudSync(){
+  if(!sbUser||!sb)return;
+  setSyncStat('Syncing with your database…');
+  try{
+    const remote={};
+    for(let from=0;;from+=1000){
+      const {data,error}=await sb.from('marquee_movies').select('tmdb_id,data,updated_at').order('tmdb_id').range(from,from+999);
+      if(error)throw error;
+      for(const row of data)remote[row.tmdb_id]=Object.assign({stores:[],genres:[]},row.data,{id:Number(row.tmdb_id),updatedAt:Number(row.updated_at)});
+      if(data.length<1000)break;
+    }
+    for(const [id,l] of Object.entries(state.movies)){
+      const r=remote[id];
+      if(!r||(l.updatedAt||0)>(r.updatedAt||0))dirtyIds.add(Number(id));
+    }
+    mergeLibrary({movies:remote});
+    const {data:meta,error:me}=await sb.from('marquee_meta').select('key,value');
+    if(me)throw me;
+    for(const m of meta||[]){
+      const v=m.value||{};
+      if(m.key==='settings'){for(const k in v)if(v[k]!=null&&v[k]!==''&&(state.settings[k]==null||state.settings[k]===''))state.settings[k]=v[k];}
+      else if(m.key==='skips'){for(const id in v)if(!state.skips[id]||v[id]>state.skips[id])state.skips[id]=v[id];}
+      else if(m.key==='taste_notes'){state.tasteNotes=v;}
+    }
+    cloudReady=true;
+    lastMetaJson='';
+    save();
+    await pushCloud(true);
+    await resolvePending();
+    render();
+    if(state.settings.apiKey&&needsStudy())studyRatings();
+  }catch(e){
+    setSyncStat('Couldn’t reach your database ('+(e.message||e)+').');
+  }
 }
 function mergeLibrary(rem){
   if(!rem||!rem.movies)return 0;
@@ -1240,65 +1364,54 @@ function mergeLibrary(rem){
     const r=rem.movies[id],l=state.movies[id];
     if(!l||(r.updatedAt||0)>(l.updatedAt||0)){state.movies[id]=r;n++;}
   }
-  for(const id in (rem.skips||{}))
-    if(!state.skips[id]||rem.skips[id]>state.skips[id])state.skips[id]=rem.skips[id];
-  for(const k in (rem.settings||{}))
-    if(state.settings[k]===undefined&&rem.settings[k]!==undefined)state.settings[k]=rem.settings[k];
-  if(n){state.scale10=true;save();}
+  if(n){state.scale10=true;}
   return n;
 }
-async function pullLibrary(quiet){
-  try{
-    const r=await fetch(RAW+'?t='+Date.now(),{cache:'no-store'});
-    if(!r.ok)throw new Error(r.status===404?'No library file in the repo yet':'GitHub returned '+r.status);
-    const d=await r.json();
-    const n=mergeLibrary(d);
-    lastSync='pulled '+(d.updated||'').slice(0,16).replace('T',' ');
-    if(!quiet)toast(n?'Pulled '+n+' updated movies from the repo':'Already up to date with the repo');
-    if(n)render();
-    return n;
-  }catch(e){ if(!quiet)toast(e.message); return -1; }
-}
-async function pushLibrary(quiet){
-  const tok=ghToken();
-  if(!tok){ if(!quiet)toast('Add a GitHub token in Settings to save to the repo'); return false; }
-  if(syncing)return false;
-  syncing=true;
-  const stat=$('#syncStat');
-  if(stat)stat.textContent='Saving to the repo…';
-  try{
-    const H={Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'};
-    const api='https://api.github.com/repos/'+GH.owner+'/'+GH.repo+'/contents/'+GH.path;
-    let sha=null;
-    const cur=await fetch(api+'?ref='+GH.branch,{headers:H});
-    if(cur.ok)sha=(await cur.json()).sha;
-    else if(cur.status===401||cur.status===403)throw new Error('GitHub rejected the token (needs Contents: read and write)');
-    const body={message:'Marquee: update movie library ('+ratedCount()+' rated, '+ownedCount()+' owned)',
-      content:b64(JSON.stringify(libraryPayload(),null,1)),branch:GH.branch};
-    if(sha)body.sha=sha;
-    const put=await fetch(api,{method:'PUT',headers:H,body:JSON.stringify(body)});
-    if(!put.ok){
-      const t=await put.text();
-      throw new Error('Save failed ('+put.status+') '+t.slice(0,120));
+// Titles saved in the database before they had a TMDB id (your built-in scores, the
+// loved list from the Dec 12 call): match each one and put it on the shelf.
+let pendingRunning=false;
+async function resolvePending(){
+  if(pendingRunning||!sbUser||!state.settings.apiKey)return;
+  const {data,error}=await sb.from('marquee_pending').select('*').order('id');
+  if(error||!data||!data.length){pendingLeft=0;state.ratingsDone=true;return;}
+  pendingRunning=true;
+  const done=[];
+  let i=0;
+  for(const p of data){
+    i++;
+    setSyncStat('Adding saved titles to your shelf… '+i+' / '+data.length);
+    const hit=await matchTitle(p.title,p.year||'');
+    if(hit){
+      remember(hit);
+      const r=record(hit.id);
+      if(r){
+        if(p.rating!=null&&r.rating==null)r.rating=p.rating;
+        if(p.loved)r.loved=true;
+        if(p.note&&!(r.note||'').trim())r.note=p.note;
+        if(!r.source)r.source=p.source;
+        r.updatedAt=Date.now();
+        done.push(p.id);
+      }
     }
-    lastSync='saved '+new Date().toISOString().slice(0,16).replace('T',' ');
-    if(stat)stat.textContent='Saved to the repo ✓';
-    if(!quiet)toast('Your library is saved in the repo ✓');
-    syncing=false;return true;
-  }catch(e){
-    syncing=false;
-    if(stat)stat.textContent=e.message;
-    if(!quiet)toast(e.message);
-    return false;
+    await sleep(110);
   }
+  save();
+  const ok=await pushCloud(true);
+  if(ok&&done.length){
+    for(let k=0;k<done.length;k+=100)await sb.from('marquee_pending').delete().in('id',done.slice(k,k+100));
+  }
+  pendingLeft=data.length-done.length;
+  state.ratingsDone=true;
+  pendingRunning=false;
+  save();
+  if(done.length)toast(done.length+' saved titles are on your shelf ♥');
 }
-// any change to the library schedules a commit
-function syncSoon(){
-  if(!ghToken())return;
-  clearTimeout(syncTimer);
-  syncTimer=setTimeout(()=>pushLibrary(true),12000);
+function cloudPanelHTML(){
+  if(!sbUser)return '<div class="panel" style="margin-bottom:20px;border-color:var(--good)"><h3>Save your ratings for good</h3>'+
+    '<p>Sign in with Google and every rating, loved movie and note is saved to your own database, on every device. If this browser has ratings in it, they are saved the moment you sign in.</p>'+
+    '<div class="row" style="margin-top:10px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Sign in with Google</button></div></div>';
+  return '';
 }
-
 /* ============ conversation bridge ============ */
 // A compact, readable digest of the profile, meant to be pasted into a chat so the
 // conversation can pick up exactly where the app left off.
@@ -1360,6 +1473,16 @@ function buildBriefing(){
   if(noted.length){
     L.push('');L.push('EVERYTHING I WROTE A NOTE ON');
     noted.forEach(m=>L.push(line(m)));
+  }
+  const loved=all.filter(m=>m.loved).sort((a,b)=>(a.year||'').localeCompare(b.year||''));
+  if(loved.length){
+    L.push('');L.push('MOVIES I LOVE (no score given)');
+    L.push(loved.map(m=>m.title+(m.year?' ('+m.year+')':'')).join(', '));
+  }
+  const tn=state.tasteNotes;
+  if(tn&&((tn.summary||[]).length||(tn.quotes||[]).length)){
+    L.push('');L.push('WHAT I HAVE SAID ABOUT MY TASTE ('+(tn.said_on||'')+')');
+    (tn.summary||[]).concat(tn.quotes||[]).forEach(x=>L.push('  '+x));
   }
   L.push('');L.push('Ask me about any of these and suggest what to watch next.');
   return L.join('\n');
@@ -1441,6 +1564,7 @@ function renderModal(){
     '<div class="msec"><h4>Your rating</h4>'+starsHTML(d.id,r?r.rating:null,true)+'</div></div></div>'+
     '<p style="margin-top:14px;color:var(--dim);font-size:14px">'+esc(d.overview||'')+'</p>'+
     '<div class="msec"><h4>On your shelf</h4><div class="row">'+
+      '<button class="chip love '+(r&&r.loved?'on':'')+'" data-act="love" data-id="'+d.id+'">'+(r&&r.loved?'♥ Loved':'♡ Loved it')+'</button>'+
       '<button class="chip '+(r&&r.owned?'on':'')+'" data-act="own" data-id="'+d.id+'">'+(r&&r.owned?'✓ I own it':'I own it')+'</button>'+
       '<button class="chip wl '+(r&&r.watchlist?'on':'')+'" data-act="watch" data-id="'+d.id+'">'+(r&&r.watchlist?'✓ On watchlist':'Watch later')+'</button>'+
       '<button class="chip x" data-act="dismiss" data-id="'+d.id+'">'+(r&&r.dismissed?'Un-hide':'Not interested')+'</button></div>'+
@@ -1513,16 +1637,9 @@ document.addEventListener('click',async e=>{
     return;
   }
   if(act==='briefing'){copyBriefing();return;}
-  if(act==='push'){pushLibrary();return;}
-  if(act==='pull'){pullLibrary();return;}
-  if(act==='saveTok'){
-    const t=($('#ghTok')&&$('#ghTok').value||'').trim();
-    state.settings.ghToken=t;
-    save();
-    toast(t?'Token saved - your library will sync to the repo':'Token cleared');
-    if(t)pushLibrary();
-    return;
-  }
+  if(act==='signin'){signIn();return;}
+  if(act==='signout'){signOut();return;}
+  if(act==='syncNow'){cloudSync().then(()=>toast(sbUser&&cloudReady?'In sync with your database ✓':'Couldn’t sync just now'));return;}
   if(act==='bulkMatch'){bulkMatch();return;}
   if(act==='bulkAdd'){bulkAdd();return;}
   if(act==='export'){exportBackup();return;}
@@ -1543,6 +1660,16 @@ document.addEventListener('click',async e=>{
     if(r.rating!=null)studySoon(id);   // learn from it immediately, not when asked
     if(r.rating!=null)toast(r.rating>=8?r.rating+'/10 — got it, more like this coming!':r.rating+'/10 — noted');
     else toast('Rating cleared');
+    if(modalId===id)renderModal();
+    refreshCard(id);
+    return;
+  }
+  if(act==='love'){
+    const r=record(id);if(!r)return;
+    r.loved=!r.loved;
+    touch(r);
+    if(r.loved)studySoon(id);
+    toast(r.loved?'Marked as loved ♥':'Removed from loved');
     if(modalId===id)renderModal();
     refreshCard(id);
     return;
@@ -1672,9 +1799,10 @@ if(!state.settings.apiKey)tab='tonight'; // shows setup hero
 render();
 // every rating should inform the engine without being asked
 if(state.settings.apiKey)setTimeout(()=>{if(needsStudy())studyRatings();},1200);
-// the repo is the store of record - take whatever it has first
-pullLibrary(true).then(()=>{if(state.settings.apiKey&&needsStudy())studyRatings();});
-window.addEventListener('pagehide',()=>{if(ghToken()&&syncTimer){clearTimeout(syncTimer);pushLibrary(true);}});
+// your database is the store of record: sign-in state comes back on its own
+sbInit();
+window.addEventListener('pagehide',()=>{if(sbUser&&cloudReady){clearTimeout(syncTimer);pushCloud(true);}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&sbUser&&cloudReady){clearTimeout(syncTimer);pushCloud(true);}});
 </script>
 </body>
 </html>
