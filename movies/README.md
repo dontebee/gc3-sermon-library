@@ -1,18 +1,19 @@
 # Marquee — your movie shelf 🎬
 
-**Live site:** https://dontebee.github.io/gc3-sermon-library/ — deployed by the
-`deploy-movies-pages.yml` GitHub Actions workflow (runs on demand and whenever
-`movies/**` changes on `main`). No login, fully public.
+**Live site:** https://marquee-site-gc3-intranet.vercel.app (Vercel project
+`marquee-site`, `gc3-intranet` team, built from this `movies/` folder on every
+push to `main`). There is an older copy at https://marquee-gc3-intranet.vercel.app.
+The GitHub Pages workflow has never deployed successfully, and the Netlify
+project `marquee-movies` was never published; neither is the live site.
 
-There is also a Vercel copy at https://marquee-gc3-intranet.vercel.app
-(project `marquee`, `gc3-intranet` team), but that team's default Deployment
-Protection puts a Vercel login wall in front of it; turn off Vercel
-Authentication in the project's settings if you want to use that URL.
-
-The site ships with Donte's Google Play / YouTube and Apple TV purchase
-libraries embedded (`SEED_LIBRARY` in `index.html`) — first launch offers a
-one-tap "Load my collection" that matches them against TMDB and fills the
-shelf.
+**Where your ratings live:** PD's Supabase database (project
+`gc3-sermon-library`, `eibrykdamgyoylnqknao`), tables `marquee_movies` (one row
+per film: rating, loved, owned, note, full app record), `marquee_meta`
+(settings incl. the TMDB key, skips, taste notes) and `marquee_pending`
+(titles waiting to be matched to a TMDB id the next time the app is opened).
+Row-level security lets only PD's own Google accounts read or write them.
+Sign in with Google in the app; every change saves a few seconds later, and
+any ratings already in that browser are saved the moment you sign in.
 
 A personal movie website that lives in one file (`index.html`). It lets you:
 
@@ -32,8 +33,8 @@ A personal movie website that lives in one file (`index.html`). It lets you:
 - **See where to stream / rent / buy** any movie (from TMDB's JustWatch data).
 - **Search every movie ever made** via TMDB, the open movie database.
 
-Everything you rate and own is stored in your browser (with one-tap
-export/restore backup in Settings), so there's no account and no server.
+Everything you rate, love and own is saved to your database once you sign in
+with Google; the browser keeps a copy so the site stays fast.
 
 ## Getting started
 
@@ -67,8 +68,9 @@ Any static host works — it's a single HTML file:
   `/movies/`
 - **Netlify:** drag the `movies` folder onto app.netlify.com/drop
 
-Your data is per-browser (localStorage). Use **Settings → Export backup** to
-move your shelf between phone and computer, or after clearing browser data.
+Sign in with Google on each device and your shelf follows you. Before Dec
+2026 the data was per-browser only (localStorage key `marquee.v1`), which is
+how ratings were lost; signing in on an old device uploads whatever it still has.
 
 ## Notes for future work
 
