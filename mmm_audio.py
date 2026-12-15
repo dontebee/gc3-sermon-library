@@ -32,6 +32,13 @@ Env vars:
   PODCAST_UPLOAD  "1" to upload to Supabase storage; anything else keeps files local
   MMM_DAYS        how far back the default run looks (default 21)
 
+With --out and no upload, an MMM whose MP3 is already in that folder is skipped,
+so a run every 15 minutes downloads each MMM once. Every try is also written to
+mmm_audio_log.csv in that folder (when it ran, when the live ended, whether the
+download worked, how long it took), which shows how soon YouTube lets the
+replay be downloaded. With no Supabase credentials, the default run finds the
+MMMs from the channel's live-stream list instead.
+
 Needs yt-dlp, ffmpeg and ffprobe on PATH.
 
 Where it runs: tested Dec 15, 2026, GitHub's servers cannot download the audio.
@@ -51,6 +58,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import datetime
 
 import gc3_env
 
@@ -143,6 +152,62 @@ def make_mp3(src, dst, measured):
             print("  ffmpeg:", ln)
         return False
     return True
+
+
+CHANNEL_STREAMS = "https://www.youtube.com/@godchaserschurch/streams"
+
+
+def mmm_from_channel(days):
+    """Without Supabase: the channel's recent live streams whose title is an MMM."""
+    res = run(["yt-dlp", "--flat-playlist", "--dump-json", "--playlist-end", "10", CHANNEL_STREAMS])
+    since = datetime.date.today() - datetime.timedelta(days=days)
+    rows = []
+    for ln in (res.stdout or "").splitlines():
+        try:
+            d = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if not d.get("id") or not is_mmm({"title": d.get("title")}):
+            continue
+        day = None
+        if d.get("timestamp") or d.get("release_timestamp"):
+            ts = d.get("release_timestamp") or d.get("timestamp")
+            day = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).date()
+        elif d.get("upload_date"):
+            day = datetime.datetime.strptime(d["upload_date"], "%Y%m%d").date()
+        if day and day < since:
+            continue
+        rows.append({"youtube_video_id": d["id"], "title": d.get("title"),
+                     "preached_date": day.isoformat() if day else None, "series": None, "id": None})
+    if not rows:
+        for ln in (res.stderr or "").strip().splitlines()[-4:]:
+            print("  yt-dlp:", ln)
+    return rows
+
+
+def already_in_folder(outdir, row):
+    vid = row["youtube_video_id"]
+    return bool(glob.glob(os.path.join(outdir, f"*{vid}.mp3")))
+
+
+def log_try(outdir, row, ok, seconds):
+    """One line per try, so the folder shows how soon the replay could be downloaded."""
+    path = os.path.join(outdir, "mmm_audio_log.csv")
+    new = not os.path.exists(path)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ended = row.get("ended_at")
+    after = ""
+    if ended:
+        try:
+            e = datetime.datetime.fromisoformat(ended.replace("Z", "+00:00"))
+            after = f"{(now - e).total_seconds() / 60:.0f}"
+        except ValueError:
+            pass
+    with open(path, "a", encoding="utf-8") as fh:
+        if new:
+            fh.write("tried_at_utc,video_id,live_ended_at_utc,minutes_after_end,result,seconds_taken\n")
+        fh.write(f"{now.isoformat(timespec='seconds')},{row['youtube_video_id']},{ended or ''},"
+                 f"{after},{'ok' if ok else 'failed'},{seconds:.0f}\n")
 
 
 def already_has_audio(sb, stem):
@@ -241,11 +306,11 @@ def main():
                     .eq("youtube_video_id", args.video).limit(1).execute().data)
         if not rows:
             rows = [{"youtube_video_id": args.video, "title": "(not in the library)", "preached_date": None}]
+    elif not sb:
+        print("No Supabase credentials: finding the MMMs from the channel's live-stream list.")
+        rows = mmm_from_channel(DAYS)
+        print(f"{len(rows)} MMM(s) in the last {DAYS} days on the channel.")
     else:
-        if not sb:
-            print("ERROR: no Supabase credentials, so no way to find the MMMs.")
-            sys.exit(1)
-        import datetime
         since = (datetime.date.today() - datetime.timedelta(days=DAYS)).isoformat()
         rows = (sb.table("sermons").select("id,youtube_video_id,title,series,preached_date")
                 .gte("preached_date", since).not_.is_("youtube_video_id", "null")
@@ -258,6 +323,9 @@ def main():
         try:
             live = (sb.table("live_broadcast").select("video_id,title,started_at,ended_at")
                     .gte("started_at", since).not_.is_("ended_at", "null").execute().data)
+            ends = {b["video_id"]: b.get("ended_at") for b in live or [] if b.get("video_id")}
+            for r in rows:
+                r["ended_at"] = ends.get(r["youtube_video_id"])
         except Exception as e:
             live = []
             print("  could not read live_broadcast:", repr(e))
@@ -265,16 +333,26 @@ def main():
             if b.get("video_id") and b["video_id"] not in known and is_mmm(b):
                 day = (b.get("started_at") or "")[:10]
                 rows.append({"youtube_video_id": b["video_id"], "title": b.get("title"),
-                             "preached_date": day or None, "series": None, "id": None})
+                             "preached_date": day or None, "series": None, "id": None,
+                             "ended_at": b.get("ended_at")})
                 known.add(b["video_id"])
         print(f"{len(rows)} MMM(s) since {since} (library plus this morning's live).")
         if UPLOAD:
             rows = [r for r in rows if not already_has_audio(sb, stem_for(r))]
             print(f"{len(rows)} still need podcast audio.")
 
+    if args.out and not UPLOAD and not args.video:
+        before = len(rows)
+        rows = [r for r in rows if not already_in_folder(args.out, r)]
+        print(f"{before - len(rows)} already in {args.out}; {len(rows)} to make.")
+
     ok = failed = 0
     for r in rows:
-        if process(r, sb, args.out):
+        t0 = time.time()
+        good = process(r, sb, args.out)
+        if args.out:
+            log_try(args.out, r, good, time.time() - t0)
+        if good:
             ok += 1
         else:
             failed += 1
