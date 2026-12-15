@@ -166,6 +166,10 @@ def make_cover(frame_bytes, words, color=WHITE):
     base = Image.open(io.BytesIO(frame_bytes)).convert("RGB").resize((W, H))
     cut = remove(base, session=new_session("u2net_human_seg"))   # RGBA, background clear
     alpha = _largest_shape(cut.split()[-1])
+    # The stream's "PD / GODCHASERS" name tag lives in the lower-left corner.
+    # PD stays where he was, so the background already shows that corner;
+    # leaving it out of the cut-out keeps its letters from glowing brighter.
+    alpha.paste(0, (0, int(H * 0.82), int(W * 0.24), H))
     cut.putalpha(alpha)
     box = alpha.getbbox()
     if box is None:
@@ -181,9 +185,17 @@ def make_cover(frame_bytes, words, color=WHITE):
     # behind him with nothing lost under him.
     centre_y = int(H * 0.32)
     row = alpha.crop((0, centre_y - 40, W, centre_y + 40)).resize((W, 1)).load()
-    xs = [x for x in range(W) if row[x, 0] > 40]
-    span_l, span_r = (min(xs), max(xs)) if xs else (W // 2, W // 2)
-    tuck, margin = 18, 16
+    # Only the run of PD that holds his head: a mic arm or a hand off to one
+    # side shouldn't push the words smaller. The words pass behind those.
+    head_rows = alpha.crop((0, box[1], W, box[1] + max(20, (box[3] - box[1]) // 6)))
+    hb = head_rows.getbbox() or (W // 2 - 1, 0, W // 2 + 1, 1)
+    hx = (hb[0] + hb[2]) // 2
+    span_l = span_r = hx
+    while span_l > 0 and row[span_l - 1, 0] > 40:
+        span_l -= 1
+    while span_r < W - 1 and row[span_r + 1, 0] > 40:
+        span_r += 1
+    tuck, margin = 30, 14
     parts = words.split()
 
     def fits(size, i):
