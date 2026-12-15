@@ -124,9 +124,27 @@ def overlay_grain(img, scale, opacity=0.6):
     return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8))
 
 
-def pd_layer(height):
+CAST = [(0.0, hexrgb("0A0F24")), (0.30, hexrgb("5A2A4A")), (0.58, hexrgb("C2552A")),
+        (0.80, hexrgb("F2A24A")), (1.0, hexrgb("FFF1CF"))]
+
+
+def color_cast(im, amount):
+    """PD, Dec 15 2026: "for the show title you can color cast me". Map his photo's
+    light onto the pack's sunrise (night, plum, ember, gold, cream) and blend it in,
+    so he sits in the sky; amount keeps his skin and face natural."""
+    rgb = np.asarray(im.convert("RGB"), np.float32)
+    lum = (0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]) / 255
+    mapped = _ramp(CAST, np.clip(lum * 1.08, 0, 1))
+    out = rgb * (1 - amount) + mapped * amount
+    res = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+    return Image.merge("RGBA", (*res.split(), im.split()[-1]))
+
+
+def pd_layer(height, cast=0.0):
     """PD's cut-out at a height, upscaled cleanly, with the pack's drop shadow."""
     src = Image.open(PD).convert("RGBA")
+    if cast:
+        src = color_cast(src, cast)
     w = int(src.width * height / src.height)
     im = src.resize((w, int(height)), Image.LANCZOS)
     rgb = im.convert("RGB").filter(ImageFilter.UnsharpMask(radius=max(1, height / 900), percent=60, threshold=2))
@@ -190,7 +208,7 @@ def glass_pill(canvas, box, radius, dot=None):
     d.rounded_rectangle((x0, y0, x1, y1), radius=radius, outline=(255, 255, 255, 72), width=max(1, int(radius) // 14))
 
 
-def render_show(size=3000):
+def render_show(size=3000, cast=0.65):
     """The 3000 x 3000 show art: the pack's square post with PD, built for a small tile."""
     S = size
     u = S / 1080.0
@@ -211,7 +229,7 @@ def render_show(size=3000):
         y += 113 * u
 
     # PD, bottom right, in front of the words.
-    pd = pd_layer(880 * u)
+    pd = pd_layer(880 * u, cast=cast)
     paste_with_shadow(canvas, pd, (int(S - pd.width + 90 * u), int(S - pd.height)), 48 * u, 24 * u)
 
     # Ember fade at the bottom, as in the pack.
