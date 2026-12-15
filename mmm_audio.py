@@ -31,6 +31,17 @@ Env vars:
   YT_COOKIES      optional, path to a Netscape cookies.txt (see weekly.yml)
   PODCAST_UPLOAD  "1" to upload to Supabase storage; anything else keeps files local
   MMM_DAYS        how far back the default run looks (default 21)
+  MMM_VIDEO       "1" to also keep the MMM video (same as --with-video)
+
+Video (--with-video): YouTube's best H.264 video up to 1080p and its AAC audio,
+joined into one MP4 by ffmpeg with no re-encoding (nothing lost). Kept beside
+the MP3 as <date>-<id>.mp4 and, when uploading, in the same public `podcast`
+bucket for the video version of the show. A 30-minute MMM is roughly 300 MB at
+720p and 600 MB to 1 GB at 1080p.
+
+--limit N takes the newest N MMMs that still need work (the daily catch-up
+runs with --limit 1 and MMM_DAYS=42: one earlier Monday a day). --date picks
+one Monday.
 
 With --out and no upload, an MMM whose MP3 is already in that folder is skipped,
 so a run every 15 minutes downloads each MMM once. Every try is also written to
@@ -79,6 +90,11 @@ SAMPLE_RATE = "44100"
 
 COOKIES = os.environ.get("YT_COOKIES")
 UPLOAD = os.environ.get("PODCAST_UPLOAD") == "1"
+WITH_VIDEO = os.environ.get("MMM_VIDEO") == "1"
+# H.264 up to 1080p with its AAC track, joined into MP4 without re-encoding.
+# Falls back to the best single MP4, then to whatever ffmpeg can join.
+VIDEO_FORMAT = ("bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/"
+                "b[ext=mp4][height<=1080]/bv*[height<=1080]+ba")
 DAYS = int(os.environ.get("MMM_DAYS") or 21)
 
 
@@ -111,6 +127,24 @@ def download_original(video_id, workdir):
         cmd[1:1] = ["--cookies", COOKIES]
     res = run(cmd)
     hits = [p for p in glob.glob(os.path.join(workdir, "original.*")) if not p.endswith(".part")]
+    if not hits:
+        for ln in (res.stderr or "").strip().splitlines()[-4:]:
+            print("  yt-dlp:", ln)
+        return None
+    return hits[0]
+
+
+def download_video(video_id, workdir):
+    """The MMM video as one MP4: YouTube's own streams, joined, not re-encoded."""
+    cmd = ["yt-dlp", "--no-playlist", "--retries", "3", "-f", VIDEO_FORMAT,
+           "--merge-output-format", "mp4",
+           "-o", os.path.join(workdir, "video.%(ext)s"),
+           f"https://www.youtube.com/watch?v={video_id}"]
+    if COOKIES:
+        cmd[1:1] = ["--cookies", COOKIES]
+    res = run(cmd)
+    hits = [p for p in glob.glob(os.path.join(workdir, "video.*"))
+            if not p.endswith(".part") and not re.search(r"\.f\d+\.", p)]
     if not hits:
         for ln in (res.stderr or "").strip().splitlines()[-4:]:
             print("  yt-dlp:", ln)
@@ -202,7 +236,9 @@ def _mmm_from_one_channel(url, days):
 
 def already_in_folder(outdir, row):
     vid = row["youtube_video_id"]
-    return bool(glob.glob(os.path.join(outdir, f"*{vid}.mp3")))
+    if not glob.glob(os.path.join(outdir, f"*{vid}.mp3")):
+        return False
+    return bool(glob.glob(os.path.join(outdir, f"*{vid}.mp4"))) if WITH_VIDEO else True
 
 
 def log_try(outdir, row, ok, seconds):
@@ -226,9 +262,13 @@ def log_try(outdir, row, ok, seconds):
 
 
 def already_has_audio(sb, stem):
+    """Done already: the MP3 is in storage, and the MP4 too when video is wanted."""
     try:
         items = sb.storage.from_(BUCKET).list(PREFIX, {"search": stem})
-        return any((it.get("name") or "").startswith(stem) and it["name"].endswith(".mp3") for it in items or [])
+        names = {(it.get("name") or "") for it in items or []}
+        if f"{stem}.mp3" not in names:
+            return False
+        return (f"{stem}.mp4" in names) if WITH_VIDEO else True
     except Exception as e:
         print("  could not check storage:", repr(e))
         return False
@@ -237,6 +277,35 @@ def already_has_audio(sb, stem):
 def upload(sb, bucket, path, local, ctype):
     with open(local, "rb") as fh:
         sb.storage.from_(bucket).upload(path, fh.read(), {"content-type": ctype, "upsert": "true"})
+
+
+def make_draft_episode(sb, row, meta):
+    """A draft episode on the Hub's MMM Podcast page, waiting for PD to approve.
+
+    Only made when none exists; an episode PD has touched is never changed here.
+    Nothing is published: publishing is PD's step on the page.
+    """
+    vid = row["youtube_video_id"]
+    try:
+        have = sb.table("podcast_episodes").select("id").eq("video_id", vid).limit(1).execute().data
+        if have:
+            print("  episode already on the MMM Podcast page; left as it is.")
+            return
+        title = re.sub(r"#mmm\b", " ", row.get("title") or "", flags=re.I)
+        title = re.sub(r"\s+", " ", title).strip(" |:-\u2013\u2014") or "Monday Morning Manna"
+        rec = {
+            "video_id": vid, "guid": f"gc3-mmm-{vid}", "title": title[:200], "status": "draft",
+            "sermon_id": row.get("id"), "preached_date": row.get("preached_date"),
+            "audio_path": f"{PREFIX}/{meta['mp3']['file']}", "audio_bytes": meta["mp3"]["bytes"],
+            "duration_seconds": meta["duration_seconds"],
+        }
+        if meta.get("video"):
+            rec["video_path"] = f"{PREFIX}/{meta['video']['file']}"
+            rec["video_bytes"] = meta["video"]["bytes"]
+        sb.table("podcast_episodes").insert(rec).execute()
+        print("  draft episode made on the MMM Podcast page, waiting for approval.")
+    except Exception as e:
+        print("  could not make the draft episode (has the Hub migration run?):", repr(e)[:300])
 
 
 def process(row, sb, outdir):
@@ -274,6 +343,21 @@ def process(row, sb, outdir):
                          "bit_rate": int((oinfo.get("format") or {}).get("bit_rate") or 0) or None,
                          "loudness_lufs": float(measured["input_i"]) if measured else None},
         }
+        video = None
+        if WITH_VIDEO:
+            video = download_video(vid, tmp)
+            if not video:
+                print("  FAILED: YouTube would not give the video (see yt-dlp lines above).")
+                return False
+            vinfo = probe(video)
+            vstream = next((s for s in vinfo.get("streams", []) if s.get("codec_type") == "video"), {})
+            meta["video"] = {"file": f"{stem}.mp4", "bytes": os.path.getsize(video),
+                             "codec": vstream.get("codec_name"), "width": vstream.get("width"),
+                             "height": vstream.get("height"),
+                             "duration_seconds": round(float((vinfo.get("format") or {}).get("duration") or 0), 2)}
+            print(f"  video {meta['video']['codec']} {meta['video']['width']}x{meta['video']['height']},"
+                  f" {meta['video']['bytes'] / 1e6:.0f} MB")
+
         side = os.path.join(tmp, "podcast.json")
         with open(side, "w", encoding="utf-8") as fh:
             json.dump(meta, fh, indent=2)
@@ -288,13 +372,19 @@ def process(row, sb, outdir):
             shutil.copy(orig, os.path.join(outdir, f"{stem}.{ext}"))
             shutil.copy(mp3, os.path.join(outdir, f"{stem}.mp3"))
             shutil.copy(side, os.path.join(outdir, f"{stem}.json"))
+            if video:
+                shutil.copy(video, os.path.join(outdir, f"{stem}.mp4"))
             print(f"  saved to {outdir}")
         if UPLOAD and sb:
             upload(sb, ORIGINALS_BUCKET, f"{PREFIX}/{stem}.{ext}", orig,
                    {"webm": "audio/webm", "m4a": "audio/mp4", "opus": "audio/ogg"}.get(ext, "application/octet-stream"))
             upload(sb, BUCKET, f"{PREFIX}/{stem}.mp3", mp3, "audio/mpeg")
+            if video:
+                upload(sb, BUCKET, f"{PREFIX}/{stem}.mp4", video, "video/mp4")
+            # The sidecar goes last: the Hub treats it as "this MMM is ready".
             upload(sb, BUCKET, f"{PREFIX}/{stem}.json", side, "application/json")
-            print(f"  uploaded to {BUCKET}/{PREFIX}/{stem}.mp3")
+            print(f"  uploaded to {BUCKET}/{PREFIX}/{stem}.mp3" + (" and .mp4" if video else ""))
+            make_draft_episode(sb, row, meta)
         elif not outdir:
             print("  not uploaded (PODCAST_UPLOAD is not 1) and no --out folder: nothing kept.")
     return True
@@ -304,7 +394,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--video", help="one YouTube video id")
     ap.add_argument("--out", help="folder to keep the files in (for testing)")
+    ap.add_argument("--with-video", action="store_true", help="also keep the MMM video as MP4")
+    ap.add_argument("--limit", type=int, help="only the newest N MMMs that still need work")
+    ap.add_argument("--date", help="only the MMM preached on this day (YYYY-MM-DD)")
     args = ap.parse_args()
+    global WITH_VIDEO
+    WITH_VIDEO = WITH_VIDEO or args.with_video
 
     need("yt-dlp"); need("ffmpeg"); need("ffprobe")
 
@@ -360,6 +455,13 @@ def main():
         before = len(rows)
         rows = [r for r in rows if not already_in_folder(args.out, r)]
         print(f"{before - len(rows)} already in {args.out}; {len(rows)} to make.")
+
+    if args.date:
+        rows = [r for r in rows if (r.get("preached_date") or "") == args.date]
+        print(f"{len(rows)} MMM(s) on {args.date}.")
+    if args.limit and not args.video:
+        rows = sorted(rows, key=lambda r: r.get("preached_date") or "", reverse=True)[: args.limit]
+        print(f"Taking the newest {len(rows)}: " + ", ".join(r.get("preached_date") or "?" for r in rows))
 
     ok = failed = 0
     for r in rows:
