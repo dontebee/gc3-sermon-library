@@ -1,0 +1,263 @@
+"""Monday Morning Manna podcast audio: one MP3 per MMM, made from the library.
+
+The sermon library already knows every MMM (its row in `sermons`, with the
+YouTube video id). This script takes those rows and, for each one that has no
+podcast audio yet, saves two files:
+
+  1. the original: YouTube's best audio stream, untouched (usually Opus in
+     WebM, about 115 to 160 kbps). Kept so a better podcast copy can be made
+     later without downloading again.
+  2. the podcast MP3: loudness set to Apple's -16 LUFS (peaks no higher than
+     -1 dBTP), 128 kbps mono at 44.1 kHz. MP3 because every podcast app plays
+     it; 128 kbps mono is the top of Apple's range for spoken word.
+
+plus a small JSON sidecar (length, sizes, measured loudness) the podcast feed
+reads for its <enclosure> length and <itunes:duration>.
+
+Nothing is published here. The feed is a separate piece of work.
+
+Uploading is OFF unless PODCAST_UPLOAD=1, so merging this changes nothing until
+the two storage buckets exist and the flag is set:
+  podcast            public   mmm/<date>-<video id>.mp3 and .json
+  podcast-originals  private  mmm/<date>-<video id>.<ext>
+
+Usage:
+  python mmm_audio.py                      # every MMM in the last DAYS days without audio
+  python mmm_audio.py --video kb6oEqmXs1Q  # one video
+  python mmm_audio.py --video kb6oEqmXs1Q --out ./mmm_out   # keep files locally
+
+Env vars:
+  SUPABASE_URL / SUPABASE_SERVICE_KEY (or the intranet's names, see gc3_env.py)
+  YT_COOKIES      optional, path to a Netscape cookies.txt (see weekly.yml)
+  PODCAST_UPLOAD  "1" to upload to Supabase storage; anything else keeps files local
+  MMM_DAYS        how far back the default run looks (default 21)
+
+Needs yt-dlp, ffmpeg and ffprobe on PATH.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import gc3_env
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+BUCKET = "podcast"
+ORIGINALS_BUCKET = "podcast-originals"
+PREFIX = "mmm"
+TARGET_LUFS = -16.0
+TARGET_TP = -1.0
+TARGET_LRA = 11.0
+MP3_BITRATE = "128k"
+SAMPLE_RATE = "44100"
+
+COOKIES = os.environ.get("YT_COOKIES")
+UPLOAD = os.environ.get("PODCAST_UPLOAD") == "1"
+DAYS = int(os.environ.get("MMM_DAYS") or 21)
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+
+
+def need(tool):
+    if not shutil.which(tool):
+        print(f"ERROR: {tool} is not installed or not on PATH.")
+        sys.exit(1)
+
+
+def is_mmm(row):
+    t = (row.get("title") or "").lower()
+    s = (row.get("series") or "").lower()
+    return "#mmm" in t or "monday morning manna" in t or "manna" in s or s.strip() in ("mmm", "#mmm")
+
+
+def stem_for(row):
+    return f"{row.get('preached_date') or 'undated'}-{row['youtube_video_id']}"
+
+
+def download_original(video_id, workdir):
+    """YouTube's best audio stream as it is: no conversion, nothing lost."""
+    cmd = ["yt-dlp", "--no-playlist", "--retries", "3", "-f", "bestaudio",
+           "-o", os.path.join(workdir, "original.%(ext)s"),
+           f"https://www.youtube.com/watch?v={video_id}"]
+    if COOKIES:
+        cmd[1:1] = ["--cookies", COOKIES]
+    res = run(cmd)
+    hits = [p for p in glob.glob(os.path.join(workdir, "original.*")) if not p.endswith(".part")]
+    if not hits:
+        for ln in (res.stderr or "").strip().splitlines()[-4:]:
+            print("  yt-dlp:", ln)
+        return None
+    return hits[0]
+
+
+def probe(path):
+    res = run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
+    try:
+        return json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return {}
+
+
+def measure_loudness(path):
+    """First loudnorm pass: measure only."""
+    res = run(["ffmpeg", "-hide_banner", "-nostats", "-i", path,
+               "-af", f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TP}:LRA={TARGET_LRA}:print_format=json",
+               "-f", "null", "-"])
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", res.stderr or "", re.S)
+    return json.loads(m.group(0)) if m else None
+
+
+def make_mp3(src, dst, measured):
+    """Second pass: apply the measured correction, then encode once."""
+    if measured:
+        af = (f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TP}:LRA={TARGET_LRA}"
+              f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}"
+              f":measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}"
+              f":offset={measured['target_offset']}:linear=true")
+    else:
+        af = f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TP}:LRA={TARGET_LRA}"
+    res = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", src, "-vn",
+               "-af", af, "-ac", "1", "-ar", SAMPLE_RATE,
+               "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])
+    if res.returncode != 0 or not os.path.exists(dst):
+        for ln in (res.stderr or "").strip().splitlines()[-4:]:
+            print("  ffmpeg:", ln)
+        return False
+    return True
+
+
+def already_has_audio(sb, stem):
+    try:
+        items = sb.storage.from_(BUCKET).list(PREFIX, {"search": stem})
+        return any((it.get("name") or "").startswith(stem) and it["name"].endswith(".mp3") for it in items or [])
+    except Exception as e:
+        print("  could not check storage:", repr(e))
+        return False
+
+
+def upload(sb, bucket, path, local, ctype):
+    with open(local, "rb") as fh:
+        sb.storage.from_(bucket).upload(path, fh.read(), {"content-type": ctype, "upsert": "true"})
+
+
+def process(row, sb, outdir):
+    vid = row["youtube_video_id"]
+    stem = stem_for(row)
+    print(f"\n{row.get('preached_date')}  {row.get('title')}  ({vid})")
+    with tempfile.TemporaryDirectory() as tmp:
+        orig = download_original(vid, tmp)
+        if not orig:
+            print("  FAILED: YouTube would not give the audio (see yt-dlp lines above).")
+            return False
+        ext = os.path.splitext(orig)[1].lstrip(".") or "audio"
+        oinfo = probe(orig)
+        ostream = next((s for s in oinfo.get("streams", []) if s.get("codec_type") == "audio"), {})
+        measured = measure_loudness(orig)
+        mp3 = os.path.join(tmp, "podcast.mp3")
+        if not make_mp3(orig, mp3, measured):
+            print("  FAILED: ffmpeg could not make the MP3.")
+            return False
+        minfo = probe(mp3)
+        after = measure_loudness(mp3)
+        dur = float((minfo.get("format") or {}).get("duration") or 0)
+        meta = {
+            "video_id": vid,
+            "sermon_id": row.get("id"),
+            "title": row.get("title"),
+            "preached_date": row.get("preached_date"),
+            "duration_seconds": round(dur, 2),
+            "mp3": {"file": f"{stem}.mp3", "bytes": os.path.getsize(mp3), "bitrate": MP3_BITRATE,
+                    "channels": 1, "sample_rate": int(SAMPLE_RATE),
+                    "loudness_lufs": float(after["input_i"]) if after else None,
+                    "true_peak_dbtp": float(after["input_tp"]) if after else None},
+            "original": {"file": f"{stem}.{ext}", "bytes": os.path.getsize(orig),
+                         "codec": ostream.get("codec_name"),
+                         "bit_rate": int((oinfo.get("format") or {}).get("bit_rate") or 0) or None,
+                         "loudness_lufs": float(measured["input_i"]) if measured else None},
+        }
+        side = os.path.join(tmp, "podcast.json")
+        with open(side, "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, indent=2)
+
+        m = meta["mp3"]
+        print(f"  original {meta['original']['codec']}, {meta['original']['bytes'] / 1e6:.1f} MB"
+              f"; MP3 {dur / 60:.1f} min, {m['bytes'] / 1e6:.1f} MB,"
+              f" {m['loudness_lufs']} LUFS, peak {m['true_peak_dbtp']} dBTP")
+
+        if outdir:
+            os.makedirs(outdir, exist_ok=True)
+            shutil.copy(orig, os.path.join(outdir, f"{stem}.{ext}"))
+            shutil.copy(mp3, os.path.join(outdir, f"{stem}.mp3"))
+            shutil.copy(side, os.path.join(outdir, f"{stem}.json"))
+            print(f"  saved to {outdir}")
+        if UPLOAD and sb:
+            upload(sb, ORIGINALS_BUCKET, f"{PREFIX}/{stem}.{ext}", orig,
+                   {"webm": "audio/webm", "m4a": "audio/mp4", "opus": "audio/ogg"}.get(ext, "application/octet-stream"))
+            upload(sb, BUCKET, f"{PREFIX}/{stem}.mp3", mp3, "audio/mpeg")
+            upload(sb, BUCKET, f"{PREFIX}/{stem}.json", side, "application/json")
+            print(f"  uploaded to {BUCKET}/{PREFIX}/{stem}.mp3")
+        elif not outdir:
+            print("  not uploaded (PODCAST_UPLOAD is not 1) and no --out folder: nothing kept.")
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--video", help="one YouTube video id")
+    ap.add_argument("--out", help="folder to keep the files in (for testing)")
+    args = ap.parse_args()
+
+    need("yt-dlp"); need("ffmpeg"); need("ffprobe")
+
+    sb = None
+    url, key = gc3_env.supabase_url(), gc3_env.service_key(required=False)
+    if url and key:
+        from supabase import create_client
+        sb = create_client(url, key)
+
+    if args.video:
+        rows = []
+        if sb:
+            rows = (sb.table("sermons").select("id,youtube_video_id,title,series,preached_date")
+                    .eq("youtube_video_id", args.video).limit(1).execute().data)
+        if not rows:
+            rows = [{"youtube_video_id": args.video, "title": "(not in the library)", "preached_date": None}]
+    else:
+        if not sb:
+            print("ERROR: no Supabase credentials, so no way to find the MMMs.")
+            sys.exit(1)
+        import datetime
+        since = (datetime.date.today() - datetime.timedelta(days=DAYS)).isoformat()
+        rows = (sb.table("sermons").select("id,youtube_video_id,title,series,preached_date")
+                .gte("preached_date", since).not_.is_("youtube_video_id", "null")
+                .order("preached_date").execute().data)
+        rows = [r for r in rows if is_mmm(r)]
+        print(f"{len(rows)} MMM(s) in the library since {since}.")
+        if UPLOAD:
+            rows = [r for r in rows if not already_has_audio(sb, stem_for(r))]
+            print(f"{len(rows)} still need podcast audio.")
+
+    ok = failed = 0
+    for r in rows:
+        if process(r, sb, args.out):
+            ok += 1
+        else:
+            failed += 1
+    print(f"\nDone: {ok} made, {failed} failed.")
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

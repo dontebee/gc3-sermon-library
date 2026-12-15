@@ -1,0 +1,101 @@
+name: MMM podcast audio
+
+# Saves each Monday Morning Manna's audio for the podcast: YouTube's original
+# best audio, plus a 128 kbps mono MP3 at -16 LUFS (see mmm_audio.py).
+#
+# Off until two things exist: the storage buckets "podcast" (public) and
+# "podcast-originals" (private), and the repository variable PODCAST_UPLOAD
+# set to 1. Until then the schedule does nothing.
+
+on:
+  schedule:
+    # MMM transcripts land in the library around 2:30 PM Central on Mondays.
+    # 22:15 UTC is 4:15 PM Central in winter, 5:15 PM in summer.
+    - cron: '15 22 * * 1'
+    # Tuesday morning backstop: a run with nothing new does nothing.
+    - cron: '15 14 * * 2'
+  workflow_dispatch:
+    inputs:
+      video:
+        description: 'One YouTube video id (leave empty for every recent MMM)'
+        required: false
+  # TEMPORARY test trigger for the PR branch; removed before review.
+  push:
+    branches: [mmm-podcast-audio]
+
+jobs:
+  audio:
+    if: github.event_name != 'schedule' || vars.PODCAST_UPLOAD == '1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          ffmpeg -version | head -1
+
+      # yt-dlp needs a JavaScript runtime for YouTube extraction.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      # Same saved YouTube sign-in as the weekly pull (see weekly.yml).
+      - name: Write cookies file if the YT_COOKIES secret exists
+        env:
+          YT_COOKIES_DATA: ${{ secrets.YT_COOKIES }}
+        run: |
+          if [ -n "$YT_COOKIES_DATA" ]; then
+            printf '%s' "$YT_COOKIES_DATA" | python3 -c '
+          import json, sys
+          raw = sys.stdin.read()
+          if raw.lstrip()[:1] not in "[{":
+              sys.stdout.write(raw); sys.exit()
+          data = json.loads(raw)
+          rows = data.get("cookies", data) if isinstance(data, dict) else data
+          print("# Netscape HTTP Cookie File")
+          for c in rows:
+              dom = c.get("domain", "")
+              sub = "FALSE" if c.get("hostOnly") else "TRUE"
+              if sub == "TRUE" and not dom.startswith("."):
+                  dom = "." + dom
+              pre = "#HttpOnly_" if c.get("httpOnly") else ""
+              exp = int(c.get("expirationDate") or c.get("expires") or 0)
+              sec = "TRUE" if c.get("secure") else "FALSE"
+              print("\t".join([pre + dom, sub, c.get("path", "/"), sec, str(exp), c["name"], c["value"]]))
+          ' > cookies.txt
+            echo "YT_COOKIES=cookies.txt" >> "$GITHUB_ENV"
+            echo "cookies.txt written; yt-dlp will use it"
+          else
+            echo "no YT_COOKIES secret; running without cookies"
+          fi
+
+      - name: Make the podcast audio
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          PODCAST_UPLOAD: ${{ vars.PODCAST_UPLOAD }}
+          VIDEO: ${{ github.event.inputs.video }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # Test on the Dec 14, 2026 MMM; keep the files as a run artifact, upload nothing.
+            PODCAST_UPLOAD=0 python mmm_audio.py --video kb6oEqmXs1Q --out mmm_out
+          elif [ -n "$VIDEO" ]; then
+            python mmm_audio.py --video "$VIDEO" --out mmm_out
+          else
+            python mmm_audio.py
+          fi
+
+      - name: Keep the files from a test run
+        if: always() && hashFiles('mmm_out/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mmm-audio
+          path: mmm_out/
+          retention-days: 7
