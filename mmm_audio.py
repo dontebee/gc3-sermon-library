@@ -37,7 +37,7 @@ so a run every 15 minutes downloads each MMM once. Every try is also written to
 mmm_audio_log.csv in that folder (when it ran, when the live ended, whether the
 download worked, how long it took), which shows how soon YouTube lets the
 replay be downloaded. With no Supabase credentials, the default run finds the
-MMMs from the channel's live-stream list instead.
+MMMs from the live-stream lists of PD's channel and the church channel.
 
 Needs yt-dlp, ffmpeg and ffprobe on PATH.
 
@@ -154,12 +154,27 @@ def make_mp3(src, dst, measured):
     return True
 
 
-CHANNEL_STREAMS = "https://www.youtube.com/@godchaserschurch/streams"
+# MMM streams on PD's own channel (Donte Banks), not the church channel. The
+# church channel is checked too in case an MMM is ever streamed there.
+CHANNEL_STREAMS = [
+    "https://www.youtube.com/channel/UCHssm9K_bcfcccb04ejUp5g/streams",
+    "https://www.youtube.com/@godchaserschurch/streams",
+]
 
 
 def mmm_from_channel(days):
-    """Without Supabase: the channel's recent live streams whose title is an MMM."""
-    res = run(["yt-dlp", "--flat-playlist", "--dump-json", "--playlist-end", "10", CHANNEL_STREAMS])
+    """Without Supabase: the channels' recent live streams whose title is an MMM."""
+    out, seen = [], set()
+    for url in CHANNEL_STREAMS:
+        for r in _mmm_from_one_channel(url, days):
+            if r["youtube_video_id"] not in seen:
+                seen.add(r["youtube_video_id"])
+                out.append(r)
+    return out
+
+
+def _mmm_from_one_channel(url, days):
+    res = run(["yt-dlp", "--flat-playlist", "--dump-json", "--playlist-end", "10", url])
     since = datetime.date.today() - datetime.timedelta(days=days)
     rows = []
     for ln in (res.stdout or "").splitlines():
