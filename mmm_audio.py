@@ -363,6 +363,97 @@ def upload(sb, bucket, path, local, ctype):
         sb.storage.from_(bucket).upload(path, fh.read(), {"content-type": ctype, "upsert": "true"})
 
 
+# ---------------------------------------------------------------------------
+# Episode picture. PD, Dec 15 2026: "Try not to use any thumbnail that has the
+# Cash App logo though." YouTube's main thumbnail is often a live frame with the
+# green Cash App badge in the lower right. Check it; when the badge is there,
+# use YouTube's mid-video frame, or cut a clean frame from the downloaded video.
+# The choice goes in podcast_thumbs, which mygc3.church/manna reads.
+THUMB_VARIANTS = ["maxresdefault", "maxres2", "hq2", "hq1", "hq3"]
+
+
+def _green_badge(image_path):
+    """True when the lower-right corner holds a block of Cash App green.
+
+    Decodes with ffmpeg to 320 x 180 RGB (no extra Python packages) and counts
+    pixels close to Cash App's green in the bottom-right third, where the
+    stream puts the badge. A green shirt mid-frame does not count.
+    """
+    try:
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", image_path, "-vf", "scale=320:180",
+             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+            capture_output=True, check=True).stdout
+    except Exception:
+        return None
+    if len(raw) < 320 * 180 * 3:
+        return None
+    n = 0
+    for y in range(110, 180):
+        row = y * 320 * 3
+        for x in range(200, 320):
+            i = row + x * 3
+            r, g, b = raw[i], raw[i + 1], raw[i + 2]
+            if g > 160 and r < 90 and b < 140 and g - r > 110 and g - b > 60:
+                n += 1
+    return n > 150
+
+
+def _fetch(url, dest):
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r, open(dest, "wb") as fh:
+            data = r.read()
+            fh.write(data)
+        return len(data) > 5000  # YouTube's "no such image" placeholder is tiny
+    except Exception:
+        return False
+
+
+def choose_thumb(sb, video_id, stem, video_file, workdir):
+    """Record a clean picture for this MMM in podcast_thumbs. Never fails the run."""
+    try:
+        found_badge = False
+        for v in THUMB_VARIANTS:
+            path = os.path.join(workdir, f"thumb-{v}.jpg")
+            if not _fetch(f"https://i.ytimg.com/vi/{video_id}/{v}.jpg", path):
+                continue
+            badge = _green_badge(path)
+            if badge is None:
+                continue
+            if badge:
+                found_badge = True
+                print(f"  picture: {v} shows the Cash App badge, trying another")
+                continue
+            sb.table("podcast_thumbs").upsert({
+                "video_id": video_id, "variant": v, "stored_path": None,
+                "cash_app": found_badge, "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            }).execute()
+            print(f"  picture: {v}" + (" (main thumbnail had the Cash App badge)" if found_badge else ""))
+            return
+        if video_file and os.path.exists(video_file):
+            try:
+                dur = float(probe(video_file).get("format", {}).get("duration") or 0)
+            except (TypeError, ValueError):
+                dur = 0
+            for frac in (0.2, 0.4, 0.6, 0.8, 0.3, 0.5, 0.7):
+                frame = os.path.join(workdir, f"frame-{int(frac * 100)}.jpg")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{dur * frac:.1f}", "-i", video_file,
+                                "-frames:v", "1", "-q:v", "2", frame], check=False)
+                if os.path.exists(frame) and _green_badge(frame) is False:
+                    dest = f"{PREFIX}/{stem}-thumb.jpg"
+                    upload(sb, BUCKET, dest, frame, "image/jpeg")
+                    sb.table("podcast_thumbs").upsert({
+                        "video_id": video_id, "variant": "stored", "stored_path": dest, "cash_app": True,
+                        "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    }).execute()
+                    print(f"  picture: frame at {int(frac * 100)}% of the video (YouTube's frames all had the badge)")
+                    return
+        print("  picture: no clean frame found; the page keeps YouTube's main thumbnail")
+    except Exception as e:
+        print("  picture: could not check:", repr(e))
+
+
 def auto_publish_on(sb):
     try:
         rows = sb.table("podcast_settings").select("auto_publish").eq("id", 1).limit(1).execute().data
@@ -487,6 +578,7 @@ def process(row, sb, outdir):
             upload(sb, BUCKET, f"{PREFIX}/{stem}.json", side, "application/json")
             print(f"  uploaded to {BUCKET}/{PREFIX}/{stem}.mp3" + (" and .mp4" if video else ""))
             make_draft_episode(sb, row, meta)
+            choose_thumb(sb, row["youtube_video_id"], stem, video, tmp)
         elif not outdir:
             print("  not uploaded (PODCAST_UPLOAD is not 1) and no --out folder: nothing kept.")
     return True
