@@ -9,19 +9,16 @@ name: MMM podcast audio
 
 on:
   schedule:
-    # MMM transcripts land in the library around 2:30 PM Central on Mondays.
-    # 22:15 UTC is 4:15 PM Central in winter, 5:15 PM in summer.
-    - cron: '15 22 * * 1'
-    # Tuesday morning backstop: a run with nothing new does nothing.
-    - cron: '15 14 * * 2'
+    # MMM is live about 7:07 to 8:00 AM Central on Mondays. Every 15 minutes
+    # from 8:00 to 11:45 AM Central (13:00-16:45 UTC covers both CST and CDT);
+    # a run with nothing new, or a replay not ready yet, does nothing and the
+    # next run tries again.
+    - cron: '*/15 13-16 * * 1'
   workflow_dispatch:
     inputs:
       video:
         description: 'One YouTube video id (leave empty for every recent MMM)'
         required: false
-  # TEMPORARY test trigger for the PR branch; removed before review.
-  push:
-    branches: [mmm-podcast-audio]
 
 jobs:
   audio:
@@ -92,10 +89,7 @@ jobs:
           PODCAST_UPLOAD: ${{ vars.PODCAST_UPLOAD }}
           VIDEO: ${{ github.event.inputs.video }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            # Test on the Dec 14, 2026 MMM; keep the files as a run artifact, upload nothing.
-            PODCAST_UPLOAD=0 python mmm_audio.py --video kb6oEqmXs1Q --out mmm_out
-          elif [ -n "$VIDEO" ]; then
+          if [ -n "$VIDEO" ]; then
             python mmm_audio.py --video "$VIDEO" --out mmm_out
           else
             python mmm_audio.py

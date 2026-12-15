@@ -33,6 +33,14 @@ Env vars:
   MMM_DAYS        how far back the default run looks (default 21)
 
 Needs yt-dlp, ffmpeg and ffprobe on PATH.
+
+Where it runs: tested Dec 15, 2026, GitHub's servers cannot download the audio.
+YouTube answers "Sign in to confirm you're not a bot" and the saved sign-in
+(YT_COOKIES) is no longer valid. The same download worked from PD's PC at home.
+So the reliable home for this script is a scheduled task on that PC: Mondays,
+every 15 minutes from 8:00 to 11:45 AM Central, with PODCAST_UPLOAD=1. The
+GitHub workflow (.github/workflows/mmm_audio.yml) stays as a backup that only
+works while a fresh YT_COOKIES secret is saved.
 """
 import argparse
 import glob
@@ -243,7 +251,23 @@ def main():
                 .gte("preached_date", since).not_.is_("youtube_video_id", "null")
                 .order("preached_date").execute().data)
         rows = [r for r in rows if is_mmm(r)]
-        print(f"{len(rows)} MMM(s) in the library since {since}.")
+        # The library row can land hours after the live (around 2:30 PM on a
+        # Monday). The Hub's live poller records the stream as it happens, so
+        # an MMM that ended this morning is already in live_broadcast.
+        known = {r["youtube_video_id"] for r in rows}
+        try:
+            live = (sb.table("live_broadcast").select("video_id,title,started_at,ended_at")
+                    .gte("started_at", since).not_.is_("ended_at", "null").execute().data)
+        except Exception as e:
+            live = []
+            print("  could not read live_broadcast:", repr(e))
+        for b in live or []:
+            if b.get("video_id") and b["video_id"] not in known and is_mmm(b):
+                day = (b.get("started_at") or "")[:10]
+                rows.append({"youtube_video_id": b["video_id"], "title": b.get("title"),
+                             "preached_date": day or None, "series": None, "id": None})
+                known.add(b["video_id"])
+        print(f"{len(rows)} MMM(s) since {since} (library plus this morning's live).")
         if UPLOAD:
             rows = [r for r in rows if not already_has_audio(sb, stem_for(r))]
             print(f"{len(rows)} still need podcast audio.")
