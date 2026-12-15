@@ -279,11 +279,25 @@ def upload(sb, bucket, path, local, ctype):
         sb.storage.from_(bucket).upload(path, fh.read(), {"content-type": ctype, "upsert": "true"})
 
 
+def auto_publish_on(sb):
+    try:
+        rows = sb.table("podcast_settings").select("auto_publish").eq("id", 1).limit(1).execute().data
+        return bool(rows and rows[0].get("auto_publish") is True)
+    except Exception:
+        return False
+
+
 def make_draft_episode(sb, row, meta):
-    """A draft episode on the Hub's MMM Podcast page, waiting for PD to approve.
+    """The episode on the Hub's MMM Podcast page.
+
+    This morning's MMM (preached today) is made as published when
+    podcast_settings.auto_publish is on: PD, Dec 15 2026, "I don't need to
+    approve anything. You can just publish it directly." The database gives it
+    its release time (9:19 AM Central that day, or now if that has passed), and
+    PD can still hold it on the page before then. Every other MMM (the back
+    catalog) is made as a draft.
 
     Only made when none exists; an episode PD has touched is never changed here.
-    Nothing is published: publishing is PD's step on the page.
     """
     vid = row["youtube_video_id"]
     try:
@@ -293,8 +307,11 @@ def make_draft_episode(sb, row, meta):
             return
         title = re.sub(r"#mmm\b", " ", row.get("title") or "", flags=re.I)
         title = re.sub(r"\s+", " ", title).strip(" |:-\u2013\u2014") or "Monday Morning Manna"
+        today = datetime.date.today().isoformat()
+        publish = row.get("preached_date") == today and auto_publish_on(sb)
         rec = {
-            "video_id": vid, "guid": f"gc3-mmm-{vid}", "title": title[:200], "status": "draft",
+            "video_id": vid, "guid": f"gc3-mmm-{vid}", "title": title[:200],
+            "status": "published" if publish else "draft",
             "sermon_id": row.get("id"), "preached_date": row.get("preached_date"),
             "audio_path": f"{PREFIX}/{meta['mp3']['file']}", "audio_bytes": meta["mp3"]["bytes"],
             "duration_seconds": meta["duration_seconds"],
@@ -303,7 +320,8 @@ def make_draft_episode(sb, row, meta):
             rec["video_path"] = f"{PREFIX}/{meta['video']['file']}"
             rec["video_bytes"] = meta["video"]["bytes"]
         sb.table("podcast_episodes").insert(rec).execute()
-        print("  draft episode made on the MMM Podcast page, waiting for approval.")
+        print("  episode published; it goes out at the release time (9:19 AM Central)."
+              if publish else "  draft episode made on the MMM Podcast page.")
     except Exception as e:
         print("  could not make the draft episode (has the Hub migration run?):", repr(e)[:300])
 
