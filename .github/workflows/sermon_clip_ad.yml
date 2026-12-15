@@ -1,0 +1,105 @@
+name: Sermon clip for the ad
+
+# Monday: cut one 30 to 90 second clip from Sunday's sermon, with captions
+# and an end card, and file it in the sermon-clips bucket and ns_sermon_clips
+# for the Hub to upload and put into the ad. It sends nothing to anyone and
+# never touches an ad account.
+#
+# Does nothing until app_config sermon_clip_ad = 'on' (exactly). With the
+# switch off, missing, or the database unreachable, it logs one line and
+# exits before any download.
+
+on:
+  schedule:
+    # 14:00 UTC, an hour after the weekly sermon pull's Monday backstop
+    # (13:00), so Sunday's services are in the library with captions.
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        # Defaults ON for manual runs (see CLAUDE.md). A dry run picks and
+        # renders but stores nothing; the MP4s and a summary come back as
+        # the clip_out artifact. The Monday schedule ignores inputs and runs
+        # live (still behind the switch).
+        description: 'Dry run (pick and render, store nothing). Untick to store.'
+        type: boolean
+        default: true
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # yt-dlp needs a JavaScript runtime for YouTube extraction now; without
+      # one, player responses come back empty on the runner.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      # YouTube blocks GitHub's shared runner IPs with a bot check unless the
+      # request carries signed-in cookies. Add a YT_COOKIES secret holding the
+      # contents of a cookies.txt export (see repo README) and this step
+      # activates by itself; with no secret it does nothing.
+      - name: Write cookies file if the YT_COOKIES secret exists
+        env:
+          YT_COOKIES_DATA: ${{ secrets.YT_COOKIES }}
+        run: |
+          if [ -n "$YT_COOKIES_DATA" ]; then
+            # yt-dlp only reads the Netscape cookies.txt format. A browser
+            # extension's JSON export (Cookie-Editor, EditThisCookie) was saved
+            # here instead, and every run from Sept 14 to Oct 5 2026 listed
+            # nothing: "Cookies file must be Netscape formatted, not JSON".
+            # Accept either: JSON is converted, cookies.txt passes through.
+            printf '%s' "$YT_COOKIES_DATA" | python3 -c '
+          import json, sys
+          raw = sys.stdin.read()
+          if raw.lstrip()[:1] not in "[{":
+              sys.stdout.write(raw); sys.exit()
+          data = json.loads(raw)
+          rows = data.get("cookies", data) if isinstance(data, dict) else data
+          print("# Netscape HTTP Cookie File")
+          for c in rows:
+              dom = c.get("domain", "")
+              sub = "FALSE" if c.get("hostOnly") else "TRUE"
+              if sub == "TRUE" and not dom.startswith("."):
+                  dom = "." + dom
+              pre = "#HttpOnly_" if c.get("httpOnly") else ""
+              exp = int(c.get("expirationDate") or c.get("expires") or 0)
+              sec = "TRUE" if c.get("secure") else "FALSE"
+              print("\t".join([pre + dom, sub, c.get("path", "/"), sec, str(exp), c["name"], c["value"]]))
+          ' > cookies.txt
+            echo "YT_COOKIES=cookies.txt" >> "$GITHUB_ENV"
+            echo "cookies.txt written ($(grep -c "$(printf '\t')" cookies.txt) cookies); yt-dlp will use it"
+          else
+            echo "no YT_COOKIES secret; running without cookies"
+          fi
+
+      - name: Cut the clip
+        env:
+          # Same names as the weekly pull; gc3_env.py picks whichever is set.
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: python sermon_clip_ad.py
+
+      - name: Upload the dry run's clips
+        if: ${{ always() && inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip_out
+          path: clip_out/
+          if-no-files-found: ignore
