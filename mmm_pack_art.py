@@ -1,0 +1,338 @@
+"""Monday Morning Manna art in the MMM Graphics Pack theme.
+
+PD, Dec 15 2026: "We made Monday Manna labels together. That's what the
+original theme is." The theme is the "Monday Morning Manna Graphics Pack"
+canvas PD made with Claude: a sunrise sky (night blue to plum to ember), a
+glowing sun, PD's cut-out photo, "Manna" in gold italic Fraunces and
+MONDAY MORNING in condensed black Archivo, a fine grain over all of it.
+
+PD also asked that "the primary mana artwork with me on it should be the
+show artwork", so the show art is the pack's square post rebuilt at
+3000 x 3000, and tuned to read as a small tile in Apple and Spotify: the
+three things that survive at thumbnail size are "Manna", MONDAY MORNING
+and his face. Episode art follows the pack's replay thumbnail.
+
+Text sits behind PD, never over his face.
+
+  python mmm_pack_art.py --show --out ./art
+  python mmm_pack_art.py --title "Who's Report Will You Believe" --date 2026-12-14 --out ./art
+"""
+import argparse
+import datetime
+import os
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PACK = os.path.join(HERE, "assets", "pack")
+ARCHIVO = os.path.join(PACK, "Archivo-wdth.ttf")
+FRAUNCES_IT = os.path.join(PACK, "Fraunces-Italic-opsz.ttf")
+PD = os.path.join(PACK, "pd-cutout.png")
+GRAIN = os.path.join(PACK, "grain.png")
+
+CREAM = (255, 246, 234)          # #FFF6EA
+ACCENT = (242, 162, 74)          # #F2A24A
+GOLD = [(0.0, (255, 244, 221)), (0.52, (247, 200, 120)), (1.0, (232, 137, 62))]
+
+
+def hexrgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def archivo(size, weight=900, width=75):
+    f = ImageFont.truetype(ARCHIVO, int(size))
+    f.set_variation_by_axes([weight, width])
+    return f
+
+
+def fraunces_it(size, weight=300, opsz=144):
+    f = ImageFont.truetype(FRAUNCES_IT, int(size))
+    f.set_variation_by_axes([opsz, weight])
+    return f
+
+
+def _ramp(stops, t):
+    """Colour at t on a list of (pos, rgb) stops; t is an array."""
+    out = np.zeros(t.shape + (3,), np.float32)
+    for (p0, c0), (p1, c1) in zip(stops, stops[1:]):
+        m = (t >= p0) & (t <= p1)
+        k = ((t - p0) / max(p1 - p0, 1e-6))[m][:, None]
+        out[m] = np.array(c0) * (1 - k) + np.array(c1) * k
+    out[t < stops[0][0]] = stops[0][1]
+    out[t > stops[-1][0]] = stops[-1][1]
+    return out
+
+
+def linear_bg(w, h, stops, angle_deg):
+    """CSS linear-gradient(angle, ...)."""
+    a = np.deg2rad(angle_deg)
+    dx, dy = np.sin(a), -np.cos(a)
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    cx, cy = (w - 1) / 2, (h - 1) / 2
+    half = abs(w / 2 * dx) + abs(h / 2 * dy)
+    t = ((xs - cx) * dx + (ys - cy) * dy) / (2 * half) + 0.5
+    return _ramp(stops, np.clip(t, 0, 1))
+
+
+def radial(base, cx, cy, r, stops, alpha_stops):
+    """Paint a radial gradient circle (colour stops + alpha stops) over base (float HxWx3)."""
+    h, w = base.shape[:2]
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    d = np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2) / r
+    col = _ramp(stops, np.clip(d, 0, 1))
+    al = _ramp([(p, (a, a, a)) for p, a in alpha_stops], np.clip(d, 0, 1))[..., :1]
+    al[d > 1] = 0
+    return base * (1 - al) + col * al
+
+
+def sun(base, cx, cy, r, accent):
+    """The pack's sun: radial-gradient(circle at 50% 30%, #FFF1CF, accent 45%, #C8502A) + glow."""
+    h, w = base.shape[:2]
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    # glow (box-shadow 0 0 120px rgba(242,162,74,.45)), scaled with r
+    d = np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2)
+    g = np.clip(1 - (d - r) / (r * 0.55), 0, 1) ** 2 * 0.45
+    g[d < r] = 0
+    base = base * (1 - g[..., None]) + np.array(accent, np.float32) * g[..., None]
+    # disc, gradient centred at 30% from the top of the circle
+    fx, fy = cx, cy - r + 0.6 * r
+    far = np.sqrt((xs - fx) ** 2 + (ys - fy) ** 2) / (r * 1.4)
+    col = _ramp([(0, hexrgb("FFF1CF")), (0.45, accent), (1, hexrgb("C8502A"))], np.clip(far, 0, 1))
+    inside = (d <= r)[..., None].astype(np.float32)
+    edge = np.clip(r - d + 1, 0, 1)[..., None]  # 1px antialias
+    m = inside * edge + (1 - inside) * 0
+    m = np.clip(np.maximum(m, edge * (d <= r + 1)[..., None]), 0, 1)
+    return base * (1 - m) + col * m
+
+
+def overlay_grain(img, scale, opacity=0.6):
+    """mix-blend-mode: overlay with the pack's grain tile at background-size 320px * scale."""
+    w, h = img.size
+    tile = Image.open(GRAIN).convert("L")
+    ts = max(8, int(320 * scale))
+    tile = tile.resize((ts, ts), Image.BICUBIC)
+    g = Image.new("L", (w, h))
+    for y in range(0, h, ts):
+        for x in range(0, w, ts):
+            g.paste(tile, (x, y))
+    a = np.asarray(img.convert("RGB"), np.float32) / 255
+    b = (np.asarray(g, np.float32) / 255)[..., None]
+    ov = np.where(a < 0.5, 2 * a * b, 1 - 2 * (1 - a) * (1 - b))
+    out = a * (1 - opacity) + ov * opacity
+    return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8))
+
+
+def pd_layer(height):
+    """PD's cut-out at a height, upscaled cleanly, with the pack's drop shadow."""
+    src = Image.open(PD).convert("RGBA")
+    w = int(src.width * height / src.height)
+    im = src.resize((w, int(height)), Image.LANCZOS)
+    rgb = im.convert("RGB").filter(ImageFilter.UnsharpMask(radius=max(1, height / 900), percent=60, threshold=2))
+    im = Image.merge("RGBA", (*rgb.split(), im.split()[-1]))
+    return im
+
+
+def paste_with_shadow(canvas, im, xy, blur, dy, alpha=0.45):
+    a = im.split()[-1].point(lambda v: int(v * alpha))
+    sh = Image.new("RGBA", im.size, (10, 8, 30, 0))
+    sh.putalpha(a)
+    pad = int(blur * 2)
+    big = Image.new("RGBA", (im.width + 2 * pad, im.height + 2 * pad), (10, 8, 30, 0))
+    big.alpha_composite(sh, (pad, pad))
+    big = big.filter(ImageFilter.GaussianBlur(blur / 2))
+    canvas.alpha_composite(big, (int(xy[0] - pad), int(xy[1] - pad + dy)))
+    canvas.alpha_composite(im, (int(xy[0]), int(xy[1])))
+
+
+def gold_text(canvas, xy, text, font):
+    """Text filled with the pack's gold gradient (top to bottom of the text's box)."""
+    d = ImageDraw.Draw(canvas)
+    xy = (int(xy[0]), int(xy[1]))
+    bb = [int(v) for v in d.textbbox(xy, text, font=font)]
+    w, h = bb[2] - bb[0] + 4, bb[3] - bb[1] + 4
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).text((xy[0] - bb[0] + 2, xy[1] - bb[1] + 2), text, font=font, fill=255)
+    t = np.linspace(0, 1, h, dtype=np.float32)[:, None].repeat(w, 1)
+    fill = Image.fromarray(_ramp(GOLD, t).astype(np.uint8)).convert("RGBA")
+    fill.putalpha(mask)
+    canvas.alpha_composite(fill, (bb[0] - 2, bb[1] - 2))
+
+
+def shadow_text(canvas, xy, text, font, fill, blur, dy, alpha):
+    w, h = canvas.size
+    lay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(lay).text((xy[0], xy[1] + dy), text, font=font, fill=(10, 8, 30, int(255 * alpha)))
+    canvas.alpha_composite(lay.filter(ImageFilter.GaussianBlur(blur / 2)))
+    ImageDraw.Draw(canvas).text(xy, text, font=font, fill=fill)
+
+
+def spaced(draw, xy, text, font, fill, tracking):
+    x, y = xy
+    for ch in text:
+        draw.text((x, y), ch, font=font, fill=fill)
+        x += draw.textlength(ch, font=font) + tracking
+    return x
+
+
+def glass_pill(canvas, box, radius, dot=None):
+    """The pack's .glass: a frosted, lightly lit pill."""
+    x0, y0, x1, y1 = [int(v) for v in box]
+    region = canvas.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(radius * 0.6))
+    tint = Image.new("RGBA", region.size, (255, 255, 255, 26))
+    region.alpha_composite(tint)
+    mask = Image.new("L", region.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, region.width - 1, region.height - 1), radius=radius, fill=255)
+    canvas.paste(region, (x0, y0), mask)
+    radius = int(radius)
+    d = ImageDraw.Draw(canvas)
+    d.rounded_rectangle((x0, y0, x1, y1), radius=radius, outline=(255, 255, 255, 72), width=max(1, int(radius) // 14))
+
+
+def render_show(size=3000):
+    """The 3000 x 3000 show art: the pack's square post with PD, built for a small tile."""
+    S = size
+    u = S / 1080.0
+    bg = linear_bg(S, S, [(0, hexrgb("0A0F24")), (0.40, hexrgb("1B1940")), (0.72, hexrgb("5A2A4A")), (1, hexrgb("C2552A"))], 180)
+    # glow and sun, behind PD's head
+    bg = radial(bg, 905 * u, 420 * u, 420 * u, [(0, ACCENT), (1, ACCENT)], [(0, 0.70), (0.68, 0.0), (1, 0.0)])
+    bg = sun(bg, 905 * u, 420 * u, 190 * u, ACCENT)
+    canvas = Image.fromarray(bg.astype(np.uint8)).convert("RGBA")
+
+    # "Manna": gold italic, huge, top left, behind PD.
+    gold_text(canvas, (34 * u, 60 * u), "Manna", fraunces_it(280 * u))
+
+    # MONDAY MORNING, big enough to read as a tile, bottom left, behind PD.
+    big = archivo(128 * u)
+    y = 650 * u
+    for ln in ("MONDAY", "MORNING"):
+        shadow_text(canvas, (60 * u, y), ln, big, CREAM, 30 * u, 6 * u, 0.35)
+        y += 113 * u
+
+    # PD, bottom right, in front of the words.
+    pd = pd_layer(880 * u)
+    paste_with_shadow(canvas, pd, (int(S - pd.width + 90 * u), int(S - pd.height)), 48 * u, 24 * u)
+
+    # Ember fade at the bottom, as in the pack.
+    fade = np.zeros((S, S, 4), np.uint8)
+    hgt = int(240 * u)
+    a = np.linspace(0, 255, hgt).astype(np.uint8)
+    fade[S - hgt:, :, :3] = hexrgb("C2552A")
+    fade[S - hgt:, :, 3] = a[:, None]
+    canvas.alpha_composite(Image.fromarray(fade))
+
+    # PD's name on a glass pill, bottom left.
+    lab = archivo(30 * u, weight=700, width=100)
+    d = ImageDraw.Draw(canvas)
+    text = "PASTOR DONTE BANKS"
+    tw = sum(d.textlength(c, font=lab) for c in text) + 0.16 * lab.size * (len(text) - 1)
+    px, py, ph = 60 * u, S - 60 * u - 76 * u, 76 * u
+    glass_pill(canvas, (px, py, px + tw + 2 * 30 * u, py + ph), int(ph / 2))
+    spaced(ImageDraw.Draw(canvas), (px + 30 * u, py + (ph - lab.size) / 2 - 2 * u), text, lab, CREAM, 0.16 * lab.size)
+
+    out = overlay_grain(canvas.convert("RGB"), u * 0.5)
+    return out
+
+
+def _fit_title(words, font_for, max_w, max_size, min_size, max_lines=3):
+    """Largest size where the words wrap into <= max_lines lines of max_w."""
+    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    for size in range(int(max_size), int(min_size) - 1, -2):
+        f = font_for(size)
+        lines, cur = [], ""
+        for wd in words:
+            t = (cur + " " + wd).strip()
+            if d.textlength(t, font=f) <= max_w:
+                cur = t
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = wd
+        lines.append(cur)
+        if len(lines) <= max_lines and all(d.textlength(l, font=f) <= max_w for l in lines):
+            return lines, f
+    return lines, f
+
+
+def render_episode(title, date=None):
+    """1280 x 720 episode art, the pack's replay thumbnail, drawn at 2x."""
+    S = 2
+    W, H = 1280 * S, 720 * S
+    bg = linear_bg(W, H, [(0, hexrgb("0A0F24")), (0.42, hexrgb("1B1940")), (0.74, hexrgb("6E3047")), (1, hexrgb("D0612C"))], 105)
+    bg = radial(bg, (440 + 520) * S, (-170 + 520) * S, 520 * S, [(0, ACCENT), (1, ACCENT)], [(0, 0.70), (0.68, 0.0), (1, 0.0)])
+    bg = sun(bg, (700 + 260) * S, (90 + 260) * S, 260 * S, ACCENT)
+    canvas = Image.fromarray(bg.astype(np.uint8)).convert("RGBA")
+
+    pd = pd_layer(1000 * S)
+    paste_with_shadow(canvas, pd, (int(W - 40 * S - pd.width), int(36 * S)), 48 * S, 24 * S)
+
+    d = ImageDraw.Draw(canvas)
+    # Top left: MONDAY MORNING + gold Manna.
+    mm = archivo(28 * S)
+    x = 64 * S
+    d.text((x, 56 * S + 14 * S), "MONDAY MORNING", font=mm, fill=CREAM)
+    x += d.textlength("MONDAY MORNING", font=mm) + 12 * S
+    gold_text(canvas, (x, 56 * S), "Manna", fraunces_it(44 * S))
+
+    # The title: condensed black, last word gold.
+    words = title.upper().split()
+    lines, f = _fit_title(words, lambda s: archivo(s), 640 * S, 112 * S, 60 * S, 3)
+    lead = int(f.size * 0.88)
+    y = 180 * S
+    for i, ln in enumerate(lines):
+        if i == len(lines) - 1:
+            lay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            ImageDraw.Draw(lay).text((64 * S, y + 8 * S), ln, font=f, fill=(10, 8, 30, 128))
+            canvas.alpha_composite(lay.filter(ImageFilter.GaussianBlur(20 * S)))
+            gold_text(canvas, (64 * S, y), ln, f)
+        else:
+            shadow_text(canvas, (64 * S, y), ln, f, CREAM, 40 * S, 8 * S, 0.5)
+        y += lead
+
+    # Bottom left pill: date and #MMM.
+    if date:
+        dt = date if isinstance(date, datetime.date) else datetime.date.fromisoformat(str(date))
+        label = f"{dt.strftime('%b')} {dt.day}, {dt.year}  ·  #MMM".upper()
+    else:
+        label = "#MMM"
+    lab = archivo(17 * S, weight=700, width=100)
+    tw = sum(d.textlength(c, font=lab) for c in label) + 0.18 * lab.size * (len(label) - 1)
+    ph = 44 * S
+    px, py = 64 * S, H - 56 * S - ph
+    glass_pill(canvas, (px, py, px + 20 * S + 20 * S + 20 * S + tw, py + ph), ph // 2)
+    d = ImageDraw.Draw(canvas)
+    d.ellipse((px + 20 * S, py + ph / 2 - 5 * S, px + 30 * S, py + ph / 2 + 5 * S), fill=ACCENT)
+    spaced(d, (px + 40 * S, py + (ph - lab.size) / 2 - 1 * S), label, lab, CREAM, 0.18 * lab.size)
+
+    out = overlay_grain(canvas.convert("RGB"), S)
+    return out.resize((1280, 720), Image.LANCZOS)
+
+
+def save(img, path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if path.lower().endswith(".png"):
+        img.save(path, optimize=True)
+    else:
+        img.save(path, "JPEG", quality=94, subsampling=0, optimize=True, progressive=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--title")
+    ap.add_argument("--date")
+    ap.add_argument("--show", action="store_true")
+    ap.add_argument("--out", default=".")
+    a = ap.parse_args()
+    if a.show:
+        p = os.path.join(a.out, "mmm-show-art-3000.png")
+        save(render_show(), p)
+        print("saved", p)
+    if a.title:
+        p = os.path.join(a.out, f"{a.date or 'undated'}-episode-art.jpg")
+        save(render_episode(a.title, a.date), p)
+        print("saved", p)
+
+
+if __name__ == "__main__":
+    main()

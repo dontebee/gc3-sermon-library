@@ -174,6 +174,54 @@ def render(title, date=None, square=False, show=False):
     return out
 
 
+def render_show():
+    """The 3000 x 3000 show art, drawn to read as a tiny tile.
+
+    PD, Dec 15 2026, looking at Apple Podcasts: "even the thumbnails don't show
+    up". In Apple and Spotify the square show art is what people see, often at
+    the size of a thumbnail. So it carries three things only: the GC3 mark, the
+    show name filling the square, and PD's name big enough to read small.
+    """
+    w = h = 3000
+    img = _sky(w, h, (int(w * 0.80), int(h * 1.00)), int(w * 0.86))
+    big = _mark(int(w * 0.95), (255, 236, 210))
+    big.putalpha(big.split()[-1].point(lambda v: int(v * 0.08)))
+    img.alpha_composite(big, (int(w - big.width * 0.70), int((h - big.height) * 0.42)))
+    d = ImageDraw.Draw(img)
+    pad = int(w * 0.075)
+
+    mark_px = int(w * 0.13)
+    img.alpha_composite(_mark(mark_px, ORANGE), (pad, pad))
+
+    # One size for all three lines, set by the widest word, so the name fills the square.
+    lines = ["MONDAY", "MORNING", "MANNA"]
+    lo, hi = 100, 1200
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        f = ImageFont.truetype(FONT_TITLE, mid)
+        if max(d.textbbox((0, 0), ln, font=f)[2] - d.textbbox((0, 0), ln, font=f)[0] for ln in lines) <= w - 2 * pad:
+            lo = mid
+        else:
+            hi = mid - 1
+    font = ImageFont.truetype(FONT_TITLE, lo)
+    cap = d.textbbox((0, 0), "M", font=font)
+    cap_h = cap[3] - cap[1]
+    gap = int(cap_h * 0.20)
+    block = cap_h * 3 + gap * 2
+    y = int(h * 0.53 - block / 2)
+    for i, ln in enumerate(lines):
+        bb = d.textbbox((0, 0), ln, font=font)
+        d.text((pad - bb[0], y - bb[1]), ln, font=font, fill=GOLD if ln == "MANNA" else WHITE)
+        y += cap_h + gap
+
+    # PD's name, letter-spaced, big enough to read on a phone's list.
+    name = ImageFont.truetype(FONT_LABEL, int(h * 0.058))
+    ny = h - pad - name.size
+    d.rectangle((pad, ny - int(h * 0.035), pad + int(w * 0.10), ny - int(h * 0.024)), fill=ORANGE)
+    _spaced(d, (pad, ny), "PASTOR DONTE BANKS", name, WHITE, int(w * 0.006))
+    return img.convert("RGB")
+
+
 def save(img, path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if path.lower().endswith(".png"):
@@ -193,7 +241,7 @@ def main():
     if a.sample:
         a.title, a.date = "WHO'S REPORT WILL YOU BELIEVE", "2026-12-14"
     if a.show:
-        save(render("Monday Morning Manna", square=True, show=True), os.path.join(a.out, "mmm-show-art-3000.png"))
+        save(render_show(), os.path.join(a.out, "mmm-show-art-3000.png"))
         print("saved", os.path.join(a.out, "mmm-show-art-3000.png"))
     if a.title:
         stem = f"{a.date or 'undated'}-art"
