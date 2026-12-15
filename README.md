@@ -24,6 +24,10 @@ and added automatically.
   the `meta_leads` table, beating Meta's 90-day deletion window and
   backstopping the ChurchFunnels integration. Run by
   `.github/workflows/meta_leads.yml`.
+- `sermon_clip_ad.py` : Monday's sermon clip for the paid ad. Picks one 30 to
+  90 second moment from Sunday's PD services, renders a 16:9 and a 9:16 MP4
+  with captions and an end card, and files them in the `sermon-clips` bucket
+  and `ns_sermon_clips` for the Hub. Run by `.github/workflows/sermon_clip_ad.yml`.
 
 ## Engagement nudges and weekly digest
 
@@ -165,6 +169,34 @@ log and as a downloadable workflow artifact. Its purpose is to answer, with
 the account's own data, why lead volume fell after the switch, and to name
 the campaign structures worth asking the new agency to reproduce. See
 `docs/visit-module-plan.md` for the plan this feeds.
+
+## Sermon clip for the ad
+
+`sermon_clip_ad.py` runs Mondays at 14:00 UTC, after the sermon pull. It does
+nothing until `app_config` has `sermon_clip_ad` = `on` (exactly); off, missing
+or an unreachable database all mean one log line and no download.
+
+When on, it takes the most recent Sunday's PD services from the last 8 days
+(no `#MMM`, no guest preachers), skips the week if `ns_sermon_clips` already
+has a row for any of them, reads YouTube's per-word auto-caption timings, and
+asks Claude (`CLIP_MODEL`, default `claude-sonnet-5-5`) for one continuous 30
+to 90 second moment plus a headline (40), long headline (90) and description
+(90). Code checks the pick: timing, the hook matches the opening words, no
+giving logistics in the clip, and the copy rules (no ALL CAPS words, no em
+dashes, no "dropped" or "divine", no exclamation in headlines, no clickbait,
+no claims about the viewer). One retry with the reasons, then it stops and
+writes nothing.
+
+It downloads only that section of the video, renders 1920x1080 and 1080x1920
+(the vertical one shows the whole frame over a blurred copy of itself and
+puts the captions in the band below, so nothing is cropped and no caption
+sits on a face), adds a 3 second end card, normalizes audio to about -14
+LUFS, uploads both to `sermon-clips/{date}/{video}-landscape.mp4` and
+`-portrait.mp4`, and inserts the row with status `ready`. The Hub takes it
+from there. Manual runs default to dry run: files come back as the
+`clip_out` artifact and nothing is stored.
+
+Tests: `python -m unittest discover -s tests`.
 
 ## Filtering rules (weekly job)
 
