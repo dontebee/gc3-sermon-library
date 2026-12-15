@@ -274,7 +274,91 @@ def already_has_audio(sb, stem):
         return False
 
 
+# Big files (the MMM video is 300 MB to 1 GB) go up in 6 MB pieces through
+# Supabase's resumable upload, which can pick up where it stopped. One single
+# POST of a 467 MB video hung for an hour on Dec 15, 2026 and never reached
+# storage. Small files (MP3, original audio, sidecar) still go in one request.
+RESUMABLE_OVER = 40 * 1024 * 1024
+CHUNK = 6 * 1024 * 1024          # Supabase requires exactly 6 MB pieces
+SB_URL = SB_KEY = None
+
+
+def _resumable_endpoint():
+    m = re.match(r"https://([a-z0-9]+)\.supabase\.co/?$", (SB_URL or "").strip())
+    if m:  # the direct storage host is what Supabase recommends for big uploads
+        return f"https://{m.group(1)}.storage.supabase.co/storage/v1/upload/resumable"
+    return SB_URL.rstrip("/") + "/storage/v1/upload/resumable"
+
+
+def upload_resumable(bucket, path, local, ctype, tries=8):
+    import base64
+    import httpx
+
+    def b64(v):
+        return base64.b64encode(v.encode()).decode()
+
+    size = os.path.getsize(local)
+    base = {"authorization": f"Bearer {SB_KEY}", "apikey": SB_KEY, "tus-resumable": "1.0.0"}
+    timeout = httpx.Timeout(120.0, connect=30.0)
+    started = time.time()
+    with httpx.Client(timeout=timeout) as http:
+        r = http.post(_resumable_endpoint(), headers={
+            **base, "x-upsert": "true", "upload-length": str(size),
+            "upload-metadata": ",".join([
+                f"bucketName {b64(bucket)}", f"objectName {b64(path)}",
+                f"contentType {b64(ctype)}", f"cacheControl {b64('3600')}"]),
+        })
+        if r.status_code == 413:
+            raise RuntimeError(
+                f"Supabase refused a {size / 1e6:.0f} MB file as too large. Raise the upload "
+                "size limit in the Supabase dashboard (Storage settings) and run again.")
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"could not start the upload: {r.status_code} {r.text[:300]}")
+        loc = r.headers["location"]
+        if loc.startswith("/"):
+            loc = _resumable_endpoint().split("/storage/")[0] + loc
+        offset, failures, next_report = 0, 0, 0.1
+        with open(local, "rb") as fh:
+            while offset < size:
+                try:
+                    fh.seek(offset)
+                    piece = fh.read(CHUNK)
+                    r = http.patch(loc, content=piece, headers={
+                        **base, "upload-offset": str(offset),
+                        "content-type": "application/offset+octet-stream"})
+                    if r.status_code == 413:
+                        raise RuntimeError(
+                            f"Supabase refused a {size / 1e6:.0f} MB file as too large. Raise the "
+                            "upload size limit in the Supabase dashboard (Storage settings).")
+                    if r.status_code not in (200, 204):
+                        raise IOError(f"{r.status_code} {r.text[:200]}")
+                    offset = int(r.headers.get("upload-offset", offset + len(piece)))
+                    failures = 0
+                    if offset / size >= next_report or offset >= size:
+                        mins = (time.time() - started) / 60
+                        print(f"    {path}: {offset / size:.0%} of {size / 1e6:.0f} MB, {mins:.1f} min", flush=True)
+                        next_report += 0.1
+                except RuntimeError:
+                    raise
+                except Exception as e:
+                    failures += 1
+                    if failures >= tries:
+                        raise RuntimeError(f"upload of {path} stopped at {offset / size:.0%}: {e!r}")
+                    print(f"    piece failed ({e!r}), trying again ({failures} of {tries})", flush=True)
+                    time.sleep(min(60, 5 * failures))
+                    try:  # ask storage how much it already has, then carry on from there
+                        h = http.head(loc, headers=base)
+                        if h.status_code == 200 and h.headers.get("upload-offset"):
+                            offset = int(h.headers["upload-offset"])
+                    except Exception:
+                        pass
+    print(f"    {path}: uploaded in {(time.time() - started) / 60:.1f} min", flush=True)
+
+
 def upload(sb, bucket, path, local, ctype):
+    if os.path.getsize(local) > RESUMABLE_OVER and SB_URL and SB_KEY:
+        upload_resumable(bucket, path, local, ctype)
+        return
     with open(local, "rb") as fh:
         sb.storage.from_(bucket).upload(path, fh.read(), {"content-type": ctype, "upsert": "true"})
 
@@ -426,6 +510,8 @@ def main():
     if url and key:
         from supabase import create_client
         sb = create_client(url, key)
+        global SB_URL, SB_KEY
+        SB_URL, SB_KEY = url, key
 
     if args.video:
         rows = []
