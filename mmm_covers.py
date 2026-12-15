@@ -153,85 +153,81 @@ def _largest_shape(alpha):
 
 
 def make_cover(frame_bytes, words, color=WHITE):
-    """PD on the right, the title on the left running behind his shoulder.
+    """One line of big, heavy title words running across the frame behind PD.
 
-    His frames are centred and fill the middle, so words simply laid behind
-    him would be hidden. Instead he is cut out and moved to the right third,
-    the frame behind is blurred and darkened (which also hides the stream's
-    lower third and border), and the title fills the left, its last letters
-    passing behind his shoulder. He is the top layer, so no letter can sit
-    on his face.
+    PD, Dec 15 2026: "big bold text that's behind me and just like one line of
+    bold text behind me." PD stays where the camera had him; the words sit at
+    chest-to-shoulder height, as big as one line allows, and he is laid back on
+    top, so they pass behind him and never touch his face.
     """
-    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFont
     from rembg import new_session, remove
 
     base = Image.open(io.BytesIO(frame_bytes)).convert("RGB").resize((W, H))
     cut = remove(base, session=new_session("u2net_human_seg"))   # RGBA, background clear
-    # Keep only PD: the largest connected shape in the cut-out. Stray bits,
-    # like the letters of the stream's "PD / GODCHASERS" tag, drop away.
     alpha = _largest_shape(cut.split()[-1])
     cut.putalpha(alpha)
     box = alpha.getbbox()
     if box is None:
         raise RuntimeError("no person found in the frame")
-    person = cut.crop(box)
 
-    # Background: the same room, soft and dark, with a darker left side for the words.
-    back = ImageEnhance.Brightness(base.filter(ImageFilter.GaussianBlur(22))).enhance(0.45).convert("RGBA")
-    shade = Image.new("L", (W, 1))
-    for x in range(W):
-        shade.putpixel((x, 0), int(170 * max(0.0, 1 - x / (W * 0.75))))
-    back = Image.alpha_composite(back, Image.merge("RGBA", [Image.new("L", (W, H), 0)] * 3 + [shade.resize((W, H))]))
-
-    # PD: where the camera had him vertically (his head often runs off the top
-    # of the frame, and moving him down would show that cut), slid to the right.
-    # Where his head is: the middle of the cut-out's top rows.
-    head_rows = alpha.crop((0, box[1], W, box[1] + max(20, (box[3] - box[1]) // 5)))
-    hb = head_rows.getbbox() or (box[0], 0, box[2], 1)
-    head_x = (hb[0] + hb[2]) // 2
-    at_top = box[1] <= H * 0.05   # head runs off the top (the thumbnail's thin border aside)
-    if at_top:
-        # Keep his size and keep his head on the top edge (shrinking him would
-        # show where the camera cut the top of his head). Slide him right so his
-        # head sits at 70% across; his far side may run off the edge.
-        scale = 1.0
-    else:
-        scale = min(1.15, (W * 0.56) / person.width, H / person.height)
-    pw, ph = max(1, int(person.width * scale)), max(1, int(person.height * scale))
-    person = person.resize((pw, ph))
-    py = 0 if at_top else H - ph
-    head_in_crop = (head_x - box[0]) * scale
-    px = int(W * 0.70 - head_in_crop)
-    new_head_x = px + head_in_crop
-
+    back = ImageEnhance.Brightness(base).enhance(0.62).convert("RGBA")
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    left = 64
-    # How far the words may run: to his near edge in the middle band of the
-    # frame, plus a little, so only the last letters tuck behind him.
-    placed = Image.new("L", (W, H), 0)
-    placed.paste(person.split()[-1], (px, py))
-    band = placed.crop((0, int(H * 0.28), W, int(H * 0.74)))
-    edge = W
-    cols = band.resize((W, 1)).load()
-    for x in range(W):
-        if cols[x, 0] > 20:
-            edge = x
+
+    # The line sits at head-and-shoulder height, where PD is narrowest, and it
+    # splits around him: the first words end just behind his left side, the
+    # rest start just behind his right, so it reads as one line passing
+    # behind him with nothing lost under him.
+    centre_y = int(H * 0.32)
+    row = alpha.crop((0, centre_y - 40, W, centre_y + 40)).resize((W, 1)).load()
+    xs = [x for x in range(W) if row[x, 0] > 40]
+    span_l, span_r = (min(xs), max(xs)) if xs else (W // 2, W // 2)
+    tuck, margin = 18, 16
+    parts = words.split()
+
+    def fits(size, i):
+        f = ImageFont.truetype(FONT, size)
+        lw = d.textbbox((0, 0), " ".join(parts[:i]), font=f)[2] if i else 0
+        rw = d.textbbox((0, 0), " ".join(parts[i:]), font=f)[2] if i < len(parts) else 0
+        return lw <= span_l + tuck - margin and rw <= (W - span_r) + tuck - margin
+
+    best = None
+    for size in range(300, 70, -6):
+        for i in range(1, len(parts)):
+            if fits(size, i):
+                best = (size, i)
+                break
+        if best:
             break
-    reach = max(min(edge + 90, int(new_head_x - W * 0.13)), int(W * 0.40)) - left
-    lines, size = fit_lines(d, words, FONT, reach)
-    font = ImageFont.truetype(FONT, size)
-    gap = int(size * 0.04)
-    heights = [d.textbbox((0, 0), ln, font=font)[3] for ln in lines]
-    block = sum(heights) + gap * (len(lines) - 1)
-    y = int((H - block) / 2)
-    for ln, h in zip(lines, heights):
-        d.text((left + 5, y + 7), ln, font=font, fill=(0, 0, 0, 120))   # soft drop shadow
-        d.text((left, y), ln, font=font, fill=color + (255,))
-        y += h + gap
+    shadow, fill = (0, 0, 0, 120), color + (255,)
+    if best:
+        size, i = best
+        font = ImageFont.truetype(FONT, size)
+        left_words, right_words = " ".join(parts[:i]), " ".join(parts[i:])
+        lb = d.textbbox((0, 0), left_words, font=font)
+        y = centre_y - (lb[1] + lb[3]) // 2
+        lx = span_l + tuck - lb[2]
+        rx = span_r - tuck
+        for (tx, txt) in ((lx, left_words), (rx, right_words)):
+            d.text((tx + 6, y + 8), txt, font=font, fill=shadow)
+            d.text((tx, y), txt, font=font, fill=fill)
+    else:
+        # One word, or no split fits: one centred line, as big as it goes.
+        size = 300
+        while size > 60:
+            font = ImageFont.truetype(FONT, size)
+            if d.textbbox((0, 0), words, font=font)[2] <= W - 40:
+                break
+            size -= 6
+        font = ImageFont.truetype(FONT, size)
+        l, t, r, bt = d.textbbox((0, 0), words, font=font)
+        x, y = (W - (r - l)) // 2 - l, centre_y - (t + bt) // 2
+        d.text((x + 6, y + 8), words, font=font, fill=shadow)
+        d.text((x, y), words, font=font, fill=fill)
 
     out = Image.alpha_composite(back, layer)
-    out.alpha_composite(person, (px, py))
+    out = Image.alpha_composite(out, cut)
     return out.convert("RGB")
 
 
@@ -255,6 +251,9 @@ def main():
     ap.add_argument("--out", help="folder to save the pictures in")
     ap.add_argument("--upload", action="store_true", help="upload and point the manna page at them")
     ap.add_argument("--gold", action="store_true", help="manna gold words instead of white")
+    ap.add_argument("--words", help="the words to put behind PD (with --video), when the title is too long")
+    ap.add_argument("--sample", action="store_true",
+                    help="upload to podcast/mmm/samples/ only, for PD to look at; the page does not change")
     args = ap.parse_args()
 
     from supabase import create_client
@@ -272,6 +271,8 @@ def main():
     for r in rows:
         vid = r["youtube_video_id"]
         words, note = cover_words(r.get("title"))
+        if args.words and args.video:
+            words, note = args.words.upper(), f'using "{args.words.upper()}" for "{clean_title(r.get("title"))}"' 
         print(f"{r.get('preached_date')}  {vid}  {words}" + (f"   ({note})" if note else ""), flush=True)
         try:
             img = make_cover(frame_for(sb, vid), words, color)
@@ -280,13 +281,17 @@ def main():
             continue
         name = f"{r.get('preached_date') or 'undated'}-{vid}-cover.jpg"
         buf = io.BytesIO()
-        img.save(buf, "JPEG", quality=88, optimize=True, progressive=True)
+        img.save(buf, "JPEG", quality=94, subsampling=0, optimize=True, progressive=True)
         if args.out:
             os.makedirs(args.out, exist_ok=True)
             with open(os.path.join(args.out, name), "wb") as fh:
                 fh.write(buf.getvalue())
             print("  saved", os.path.join(args.out, name))
-        if args.upload:
+        if args.sample:
+            path = f"{PREFIX}/samples/{name}"
+            sb.storage.from_(BUCKET).upload(path, buf.getvalue(), {"content-type": "image/jpeg", "upsert": "true"})
+            print("  sample:", f"{url.rstrip('/')}/storage/v1/object/public/{BUCKET}/{path}")
+        if args.upload and not args.sample:
             path = f"{PREFIX}/{name}"
             sb.storage.from_(BUCKET).upload(path, buf.getvalue(), {"content-type": "image/jpeg", "upsert": "true"})
             sb.table("podcast_thumbs").upsert({
