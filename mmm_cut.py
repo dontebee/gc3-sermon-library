@@ -18,6 +18,11 @@ What it does, for each row of podcast_cuts that is approved and ready:
      original are left exactly as they are), and
   5. writes what it did back to podcast_cuts, and points that MMM's episode on
      the MMM Podcast page at the cut MP3.
+  6. with --video, when the MMM's MP4 exists (in the MMM Podcast folder or in
+     podcast/mmm/<stem>.mp4), cuts the video at the same two points with the
+     cleaned podcast audio laid in, and uploads podcast/mmm/podcast/<stem>.mp4
+     (PD, Dec 16 2026: "The video that we downloaded... it should also start
+     and stop at that cut"). The original YouTube upload is never touched.
 
 The cut points themselves are chosen by Claude from Scribe's transcript and
 shown to PD first; this script only carries them out.
@@ -25,6 +30,7 @@ shown to PD first; this script only carries them out.
   python mmm_cut.py                 # every approved, ready cut
   python mmm_cut.py --video kb6oEqmXs1Q
   python mmm_cut.py --dry-run       # find and print the exact cut points only
+  python mmm_cut.py --video-too     # also cut the MP4 where there is one
 
 Needs ffmpeg, the supabase package, and SUPABASE_URL / SUPABASE_SERVICE_KEY
 (run it with doppler like the Monday .bat). Never prints a key.
@@ -140,6 +146,44 @@ def find_source(sb, vid, workdir, local_dir):
     return None, None
 
 
+def find_video(sb, vid, stem, workdir, local_dir):
+    """The MMM's full MP4: the local folder first, then podcast/mmm/<stem>.mp4."""
+    hits = [h for h in glob.glob(os.path.join(local_dir, f"*{vid}.mp4")) if "-cut" not in h]
+    if hits:
+        return hits[0]
+    try:
+        items = sb.storage.from_(BUCKET).list(PREFIX, {"search": vid})
+    except Exception:
+        items = []
+    if any(o.get("name") == f"{stem}.mp4" for o in items or []):
+        dest = os.path.join(workdir, f"{stem}.mp4")
+        with open(dest, "wb") as fh:
+            fh.write(sb.storage.from_(BUCKET).download(f"{PREFIX}/{stem}.mp4"))
+        return dest
+    return None
+
+
+def encoder():
+    """NVIDIA's encoder on the PC's RTX card when ffmpeg has it, else x264."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
+    if "h264_nvenc" in (r.stdout or ""):
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21", "-b:v", "0"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]
+
+
+def cut_video(src_mp4, cut_mp3, start, length, dst):
+    """Frame-exact cut (re-encoded), with the cleaned podcast audio laid in."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-ss", f"{start:.2f}", "-t", f"{length:.2f}",
+                        "-i", src_mp4, "-i", cut_mp3, "-map", "0:v:0", "-map", "1:a:0", *encoder(),
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest",
+                        "-movflags", "+faststart", dst], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(dst):
+        for ln in (r.stderr or "").strip().splitlines()[-4:]:
+            print("  ffmpeg:", ln)
+        return False
+    return True
+
+
 def stem_for(sb, vid, source_name):
     m = re.match(r"(\d{4}-\d{2}-\d{2})-", source_name or "")
     if m:
@@ -197,13 +241,34 @@ def cut_one(sb, row, args):
             shutil.copy(out, os.path.join(args.out, f"{stem}-cut.mp3"))
         print(f"  from {name}: {secs / 60:.1f} min, {size / 1e6:.1f} MB, {m['input_i']} LUFS,"
               f" peak {m['input_tp']} dBTP -> {BUCKET}/{path}")
-    sb.table("podcast_cuts").update({
-        "status": "cut", "cut_path": path, "cut_bytes": size, "cut_seconds": round(secs, 2),
-        "snapped_start": start, "snapped_end": end, "note": None, "updated_at": "now()"}).eq("video_id", vid).execute()
+        vpath = vsize = None
+        if args.video_too:
+            src_mp4 = find_video(sb, vid, stem, tmp, args.local_dir)
+            if not src_mp4:
+                print("  video: no MP4 for this MMM yet (the pull was audio only); nothing to cut.")
+            else:
+                vout = os.path.join(tmp, f"{stem}-cut.mp4")
+                if cut_video(src_mp4, out, start, length, vout):
+                    import mmm_audio
+                    mmm_audio.SB_URL, mmm_audio.SB_KEY = gc3_env.supabase_url(), gc3_env.service_key(required=True)
+                    vpath, vsize = f"{CUT_PREFIX}/{stem}.mp4", os.path.getsize(vout)
+                    mmm_audio.upload(sb, BUCKET, vpath, vout, "video/mp4")
+                    if args.out:
+                        shutil.copy(vout, os.path.join(args.out, f"{stem}-cut.mp4"))
+                    print(f"  video: {duration(vout) / 60:.1f} min, {vsize / 1e6:.0f} MB -> {BUCKET}/{vpath}")
+                else:
+                    print("  video: FAILED to cut; the audio cut still stands.")
+    rec = {"status": "cut", "cut_path": path, "cut_bytes": size, "cut_seconds": round(secs, 2),
+           "snapped_start": start, "snapped_end": end, "note": None, "updated_at": "now()"}
+    if vpath:
+        rec.update({"cut_video_path": vpath, "cut_video_bytes": vsize})
+    sb.table("podcast_cuts").update(rec).eq("video_id", vid).execute()
     ep = sb.table("podcast_episodes").select("id").eq("video_id", vid).limit(1).execute().data
     if ep:
-        sb.table("podcast_episodes").update({"audio_path": path, "audio_bytes": size,
-                                             "duration_seconds": round(secs, 2)}).eq("id", ep[0]["id"]).execute()
+        epu = {"audio_path": path, "audio_bytes": size, "duration_seconds": round(secs, 2)}
+        if vpath:
+            epu.update({"video_path": vpath, "video_bytes": vsize})
+        sb.table("podcast_episodes").update(epu).eq("id", ep[0]["id"]).execute()
         print("  episode on the MMM Podcast page now uses the cut MP3.")
     return "cut"
 
@@ -213,7 +278,8 @@ def main():
     ap.add_argument("--video", help="one YouTube video id")
     ap.add_argument("--dry-run", action="store_true", help="print the exact cut points only")
     ap.add_argument("--local-dir", default=LOCAL_DIR, help="folder with the MMM audio files")
-    ap.add_argument("--out", help="also keep each cut MP3 in this folder")
+    ap.add_argument("--out", help="also keep each cut MP3 (and MP4) in this folder")
+    ap.add_argument("--video-too", action="store_true", help="also cut the MMM's MP4 at the same points")
     a = ap.parse_args()
     if not shutil.which("ffmpeg"):
         print("ERROR: ffmpeg is not installed or not on PATH.")
