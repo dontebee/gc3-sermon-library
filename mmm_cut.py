@@ -163,25 +163,36 @@ def find_video(sb, vid, stem, workdir, local_dir):
     return None
 
 
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]
+NVENC = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21", "-b:v", "0"]
+
+
 def encoder():
     """NVIDIA's encoder on the PC's RTX card when ffmpeg has it, else x264."""
     r = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
-    if "h264_nvenc" in (r.stdout or ""):
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21", "-b:v", "0"]
-    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]
+    return NVENC if "h264_nvenc" in (r.stdout or "") else X264
 
 
 def cut_video(src_mp4, cut_mp3, start, length, dst):
-    """Frame-exact cut (re-encoded), with the cleaned podcast audio laid in."""
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-ss", f"{start:.2f}", "-t", f"{length:.2f}",
-                        "-i", src_mp4, "-i", cut_mp3, "-map", "0:v:0", "-map", "1:a:0", *encoder(),
-                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest",
-                        "-movflags", "+faststart", dst], capture_output=True, text=True)
-    if r.returncode != 0 or not os.path.exists(dst):
-        for ln in (r.stderr or "").strip().splitlines()[-4:]:
-            print("  ffmpeg:", ln)
-        return False
-    return True
+    """Frame-exact cut (re-encoded), with the cleaned podcast audio laid in.
+
+    NVENC can be listed and still refuse to open (Dec 16: the card's driver
+    was older than this ffmpeg's NVENC needs), so x264 is the fallback.
+    """
+    tries = [encoder()] + ([X264] if encoder() is NVENC else [])
+    for enc in tries:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-ss", f"{start:.2f}", "-t", f"{length:.2f}",
+                            "-i", src_mp4, "-i", cut_mp3, "-map", "0:v:0", "-map", "1:a:0", *enc,
+                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest",
+                            "-movflags", "+faststart", dst], capture_output=True, text=True)
+        if r.returncode == 0 and os.path.exists(dst) and os.path.getsize(dst) > 0:
+            print(f"  video encoded with {enc[1]}")
+            return True
+        if enc is NVENC:
+            print("  NVENC would not open on this PC; using x264 instead.")
+    for ln in (r.stderr or "").strip().splitlines()[-4:]:
+        print("  ffmpeg:", ln)
+    return False
 
 
 def stem_for(sb, vid, source_name):
