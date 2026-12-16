@@ -180,6 +180,10 @@ def make_mp3(src, dst, measured):
               f":offset={measured['target_offset']}:linear=true")
     else:
         af = f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TP}:LRA={TARGET_LRA}"
+    # loudnorm in linear mode can't hold the peak target when it raises the
+    # level (the Dec 14 MP3 peaked at +2.1 dBTP and clipped), so a limiter
+    # keeps the peaks under -1 dBTP.
+    af += ",alimiter=limit=0.85:level=false"
     res = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", src, "-vn",
                "-af", af, "-ac", "1", "-ar", SAMPLE_RATE,
                "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])

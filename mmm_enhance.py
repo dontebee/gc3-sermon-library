@@ -98,7 +98,7 @@ def enhance(src, dst, ai=False, start=None, seconds=None):
             else:
                 print("  DeepFilterNet is not installed; using the ffmpeg cleanup alone.")
         m = _loudnorm_measure(work, CLEAN_CHAIN)
-        af = CLEAN_CHAIN + "," + _loudnorm(m)
+        af = CLEAN_CHAIN + "," + _loudnorm(m) + ",alimiter=limit=0.85:level=false"
         r = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", work, "-af", af,
                  "-ac", "1", "-ar", SAMPLE_RATE, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])
         if r.returncode != 0 or not os.path.exists(dst):
@@ -115,7 +115,7 @@ def plain(src, dst, start=None, seconds=None):
         wav = os.path.join(tmp, "in.wav")
         run(["ffmpeg", "-hide_banner", "-nostats", "-y", *cut, "-i", src, "-vn", "-ac", "1", "-ar", SAMPLE_RATE, wav])
         m = _loudnorm_measure(wav, "")
-        r = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", wav, "-af", _loudnorm(m),
+        r = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", wav, "-af", _loudnorm(m) + ",alimiter=limit=0.85:level=false",
                  "-ac", "1", "-ar", SAMPLE_RATE, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])
     return r.returncode == 0
 
