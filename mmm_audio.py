@@ -610,7 +610,34 @@ def process(row, sb, outdir):
             choose_thumb(sb, row["youtube_video_id"], stem, video, tmp)
         elif not outdir:
             print("  not uploaded (PODCAST_UPLOAD is not 1) and no --out folder: nothing kept.")
+        if sb and (outdir or UPLOAD) and os.environ.get("SCRIBE_QUEUE") != "0":
+            queue_segments(sb, row["youtube_video_id"], stem,
+                           os.path.join(outdir, f"{stem}.mp3") if outdir else None)
     return True
+
+
+def queue_segments(sb, video_id, stem, local_mp3):
+    """PD, Dec 16 2026, "Yes, build option 3": hand the new MP3 to GC3 Scribe's
+    job queue. Its GPU worker writes timed segments (seconds into the YouTube
+    video) to podcast_segments and <stem>.segments.json next to the MP3. The
+    transcript text is Scribe's live watcher's job and is never touched here.
+    A queue failure never fails the pull."""
+    try:
+        if sb.table("podcast_segments").select("video_id").eq("video_id", video_id).execute().data:
+            print("  timings: already in podcast_segments")
+            return
+        waiting = (sb.table("scribe_jobs").select("id").eq("kind", "mmm_segments").eq("title", video_id)
+                   .in_("status", ["queued", "running"]).execute().data)
+        if waiting:
+            print("  timings: already queued for GC3 Scribe")
+            return
+        sb.table("scribe_jobs").insert({
+            "kind": "mmm_segments", "title": video_id, "original_name": local_mp3,
+            "storage_path": f"{PREFIX}/{stem}.mp3", "status": "queued",
+        }).execute()
+        print("  timings: queued for GC3 Scribe (podcast_segments)")
+    except Exception as e:
+        print("  timings: could not queue for GC3 Scribe:", repr(e)[:160])
 
 
 def main():
