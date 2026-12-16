@@ -45,6 +45,7 @@ import sys
 import tempfile
 
 import gc3_env
+import gc3_videos
 import mmm_enhance
 
 BUCKET, ORIGINALS, PREFIX, CUT_PREFIX = "podcast", "podcast-originals", "mmm", "mmm/podcast"
@@ -125,7 +126,11 @@ def snap(words, row):
 
 
 def find_source(sb, vid, workdir, local_dir):
-    """The best audio there is: the original (WebM/Opus) first, then the full MP3."""
+    """The best audio there is: the shared copy on this PC first (gc3_videos),
+    then the original (WebM/Opus) in the MMM folder, then the full MP3."""
+    shared = gc3_videos.audio_source(vid)
+    if shared:
+        return shared, os.path.basename(shared)
     for pat in (f"*{vid}.webm", f"*{vid}.m4a", f"*{vid}.opus", f"*{vid}.mp3"):
         hits = [h for h in glob.glob(os.path.join(local_dir, pat)) if "-cut" not in h]
         if hits:
@@ -147,7 +152,10 @@ def find_source(sb, vid, workdir, local_dir):
 
 
 def find_video(sb, vid, stem, workdir, local_dir):
-    """The MMM's full MP4: the local folder first, then podcast/mmm/<stem>.mp4."""
+    """The MMM's full MP4: the shared copy (gc3_videos), the MMM folder, then podcast/mmm/<stem>.mp4."""
+    shared = gc3_videos.find(vid)
+    if shared:
+        return shared
     hits = [h for h in glob.glob(os.path.join(local_dir, f"*{vid}.mp4")) if "-cut" not in h]
     if hits:
         return hits[0]
@@ -230,6 +238,18 @@ def cut_one(sb, row, args):
           f" ({(end - start) / 60:.1f} min)")
     if args.dry_run:
         return "dry"
+    shared = bool(gc3_videos.status(vid))
+    if shared:
+        gc3_videos.start(vid, "podcast")
+    try:
+        res = _make(sb, row, args, vid, start, end)
+    finally:
+        if shared and "podcast" in gc3_videos.status(vid).get("busy", {}):
+            gc3_videos.stop(vid, "podcast")
+    return res
+
+
+def _make(sb, row, args, vid, start, end):
     with tempfile.TemporaryDirectory() as tmp:
         src, name = find_source(sb, vid, tmp, args.local_dir)
         if not src:
@@ -263,10 +283,20 @@ def cut_one(sb, row, args):
                     import mmm_audio
                     mmm_audio.SB_URL, mmm_audio.SB_KEY = gc3_env.supabase_url(), gc3_env.service_key(required=True)
                     vpath, vsize = f"{CUT_PREFIX}/{stem}.mp4", os.path.getsize(vout)
-                    mmm_audio.upload(sb, BUCKET, vpath, vout, "video/mp4")
+                    # A re-cut replaces the old file: storage's resumable upload answers
+                    # "409 already exists" on its last piece even with x-upsert, so remove it first.
+                    try:
+                        sb.storage.from_(BUCKET).remove([vpath])
+                    except Exception:
+                        pass
                     if args.out:
                         shutil.copy(vout, os.path.join(args.out, f"{stem}-cut.mp4"))
-                    print(f"  video: {duration(vout) / 60:.1f} min, {vsize / 1e6:.0f} MB -> {BUCKET}/{vpath}")
+                    try:
+                        mmm_audio.upload(sb, BUCKET, vpath, vout, "video/mp4")
+                        print(f"  video: {duration(vout) / 60:.1f} min, {vsize / 1e6:.0f} MB -> {BUCKET}/{vpath}")
+                    except Exception as e:
+                        print(f"  video: FAILED to upload ({e}); the audio cut still stands.")
+                        vpath = vsize = None
                 else:
                     print("  video: FAILED to cut; the audio cut still stands.")
     rec = {"status": "cut", "cut_path": path, "cut_bytes": size, "cut_seconds": round(secs, 2),
@@ -281,6 +311,9 @@ def cut_one(sb, row, args):
             epu.update({"video_path": vpath, "video_bytes": vsize})
         sb.table("podcast_episodes").update(epu).eq("id", ep[0]["id"]).execute()
         print("  episode on the MMM Podcast page now uses the cut MP3.")
+    if vpath and gc3_videos.status(vid):
+        gc3_videos.done(vid, "podcast")      # audio and video cut: the podcast's part is finished
+        print("  marked podcast done in the shared video folder.")
     return "cut"
 
 
@@ -306,6 +339,9 @@ def main():
         res = cut_one(sb, r, a)
         tally[res] = tally.get(res, 0) + 1
     print("\nDone:", ", ".join(f"{v} {k}" for k, v in tally.items()) or "nothing to do")
+    if not a.dry_run:
+        print("\nShared video folder:")
+        gc3_videos.tidy()
     return 1 if tally.get("failed") else 0
 
 

@@ -44,9 +44,9 @@ MP3_BITRATE, SAMPLE_RATE = "128k", "44100"
 # about -13 LUFS by driving an oversampled limiter as hard as v3 did, which that keeps peaks under -1 dBTP.
 # Levels are measured on the mono audio this script works in. v3 was shaped
 # and limited in stereo, then folded to mono, which adds 3 dB after the
-# limiter; the +3.01 dB after LIMITER does the same, so peaks land near -1 dBTP
+# limiter; the +3.01 dB after the limiter does the same, so peaks land near -1 dBTP
 # and loudness near -13 LUFS, as in the clip PD approved.
-PRE_LUFS, INTO_LIMITER_LUFS = -29.0, -12.4
+PRE_LUFS, INTO_LIMITER_LUFS = -29.0, -11.9
 CLEAN_CHAIN = ",".join([
     "highpass=f=50",                                   # rumble under the voice
     "equalizer=f=90:t=q:w=0.9:g=7.5",                  # weight and warmth
@@ -65,7 +65,17 @@ CLEAN_CHAIN = ",".join([
     "acompressor=threshold=-24dB:ratio=2.5:attack=15:release=250:makeup=4",   # even out loud and soft
     "acompressor=threshold=-10dB:ratio=1.5:attack=20:release=150",            # a light second pass
 ])
-LIMITER = "aresample=192000,alimiter=limit=0.63:attack=7:release=150:level=false,aresample=44100,volume=3.01dB"
+# The limiter's ceiling, in dB, before the +3.01 dB. v3 used 0.63 (-4.0 dB),
+# but whole episodes then peaked at -0.7 to -0.8 dBTP once MP3 encoding added
+# its overshoot, so enhance() now checks the MP3 and, if a peak is above
+# MAX_TP, lowers the ceiling by the overshoot and adds that much drive (so the
+# loudness stays near MATCH_LUFS) and makes it again, up to MAX_PASSES times.
+CEILING_DB, MATCH_LUFS, MAX_TP, MAX_PASSES = -4.5, -13.0, -1.0, 4
+
+
+def _limiter(ceiling_db):
+    return (f"aresample=192000,alimiter=limit={10 ** (ceiling_db / 20):.4f}:attack=7:release=150:level=false,"
+            "aresample=44100,volume=3.01dB")
 
 
 def run(cmd):
@@ -131,14 +141,31 @@ def enhance(src, dst, ai=False, start=None, seconds=None, extra=""):
         chain = f"volume={pre:.2f}dB," + CLEAN_CHAIN + ("," + extra if extra else "")
         m1 = _loudnorm_measure(work, chain)
         gain = INTO_LIMITER_LUFS - float(m1["input_i"]) if m1 else 0.0
-        af = chain + f",volume={gain:.2f}dB," + LIMITER
-        r = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", work, "-af", af,
-                 "-ac", "1", "-ar", SAMPLE_RATE, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])
-        if r.returncode != 0 or not os.path.exists(dst):
-            for ln in (r.stderr or "").strip().splitlines()[-4:]:
-                print("  ffmpeg:", ln)
-            return None
-    return _loudnorm_measure(dst, "")
+        ceiling, m = CEILING_DB, None
+        for n in range(MAX_PASSES):
+            af = chain + f",volume={gain:.2f}dB," + _limiter(ceiling)
+            r = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", work, "-af", af,
+                     "-ac", "1", "-ar", SAMPLE_RATE, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])
+            if r.returncode != 0 or not os.path.exists(dst):
+                for ln in (r.stderr or "").strip().splitlines()[-4:]:
+                    print("  ffmpeg:", ln)
+                return None
+            m = _loudnorm_measure(dst, "")
+            if not m:
+                return None
+            tp, i = float(m["input_tp"]), float(m["input_i"])
+            over = max(0.0, tp - (MAX_TP - 0.1))       # aim 0.1 dB under, for margin
+            short = MATCH_LUFS - i if abs(MATCH_LUFS - i) > 0.25 else 0.0
+            # the limiter soaks up about half of any extra drive, so ask for twice the shortfall
+            if tp <= MAX_TP and not short:
+                break
+            if n < MAX_PASSES - 1:
+                print(f"  pass {n + 1}: {i:.2f} LUFS, peak {tp:.2f} dBTP; adjusting")
+                ceiling -= over
+                gain += over + 2 * short
+        if m and float(m["input_tp"]) > MAX_TP:
+            print(f"  WARNING: peak still {m['input_tp']} dBTP after {MAX_PASSES} passes")
+    return m
 
 
 def plain(src, dst, start=None, seconds=None):
