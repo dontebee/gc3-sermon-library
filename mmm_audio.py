@@ -69,6 +69,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import gc3_videos
 import time
 import datetime
 
@@ -118,6 +120,24 @@ def is_mmm(row):
 
 def stem_for(row):
     return f"{row.get('preached_date') or 'undated'}-{row['youtube_video_id']}"
+
+
+def audio_from_shared(video_id, workdir):
+    """The podcast's original audio from the one shared download (gc3_videos):
+    the older Opus original if the folder has one, else the full video's own
+    AAC track, copied out as it is (no conversion, nothing lost)."""
+    src = gc3_videos.audio_source(video_id)
+    if not src:
+        return None
+    if not src.lower().endswith(gc3_videos.VIDEO_EXTS):
+        return src
+    dst = os.path.join(workdir, "original.m4a")
+    res = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", src, "-vn", "-map", "0:a:0", "-c:a", "copy", dst])
+    if res.returncode != 0 or not os.path.exists(dst):
+        for ln in (res.stderr or "").strip().splitlines()[-3:]:
+            print("  ffmpeg:", ln)
+        return None
+    return dst
 
 
 def download_original(video_id, workdir):
@@ -244,7 +264,7 @@ def already_in_folder(outdir, row):
     vid = row["youtube_video_id"]
     if not glob.glob(os.path.join(outdir, f"*{vid}.mp3")):
         return False
-    return bool(glob.glob(os.path.join(outdir, f"*{vid}.mp4"))) if WITH_VIDEO else True
+    return bool(gc3_videos.find(vid) or glob.glob(os.path.join(outdir, f"*{vid}.mp4"))) if WITH_VIDEO else True
 
 
 def log_try(outdir, row, ok, seconds):
@@ -526,9 +546,21 @@ def process(row, sb, outdir):
     stem = stem_for(row)
     print(f"\n{row.get('preached_date')}  {row.get('title')}  ({vid})")
     with tempfile.TemporaryDirectory() as tmp:
-        orig = download_original(vid, tmp)
+        # One full download per video, in the folder the clip maker reads too
+        # (PD, Dec 16 2026). Reused if it is already on this PC.
+        try:
+            full = gc3_videos.fetch(vid, title=row.get("title"), date=row.get("preached_date"),
+                                    needs=("podcast",), by="mmm_audio", cookies=COOKIES)
+        except gc3_videos.BotCheck as e:
+            print("  STOPPED: YouTube asked for a sign-in or bot check; not working around it.")
+            print("  yt-dlp:", e)
+            raise SystemExit(2)
+        if not full:
+            print("  FAILED: YouTube would not give the video (see yt-dlp lines above).")
+            return False
+        orig = audio_from_shared(vid, tmp)
         if not orig:
-            print("  FAILED: YouTube would not give the audio (see yt-dlp lines above).")
+            print("  FAILED: could not take the audio out of", full)
             return False
         ext = os.path.splitext(orig)[1].lstrip(".") or "audio"
         oinfo = probe(orig)
@@ -567,10 +599,7 @@ def process(row, sb, outdir):
         }
         video = None
         if WITH_VIDEO:
-            video = download_video(vid, tmp)
-            if not video:
-                print("  FAILED: YouTube would not give the video (see yt-dlp lines above).")
-                return False
+            video = full          # the shared download itself: no second pull
             vinfo = probe(video)
             vstream = next((s for s in vinfo.get("streams", []) if s.get("codec_type") == "video"), {})
             meta["video"] = {"file": f"{stem}.mp4", "bytes": os.path.getsize(video),
@@ -591,12 +620,10 @@ def process(row, sb, outdir):
 
         if outdir:
             os.makedirs(outdir, exist_ok=True)
-            shutil.copy(orig, os.path.join(outdir, f"{stem}.{ext}"))
+            # The full video and its audio stay only in the shared folder.
             shutil.copy(mp3, os.path.join(outdir, f"{stem}.mp3"))
             shutil.copy(side, os.path.join(outdir, f"{stem}.json"))
-            if video:
-                shutil.copy(video, os.path.join(outdir, f"{stem}.mp4"))
-            print(f"  saved to {outdir}")
+            print(f"  saved the MP3 to {outdir}; the full video is in {gc3_videos.VIDEO_DIR}")
         if UPLOAD and sb:
             upload(sb, ORIGINALS_BUCKET, f"{PREFIX}/{stem}.{ext}", orig,
                    {"webm": "audio/webm", "m4a": "audio/mp4", "opus": "audio/ogg"}.get(ext, "application/octet-stream"))
@@ -731,6 +758,8 @@ def main():
         else:
             failed += 1
     print(f"\nDone: {ok} made, {failed} failed.")
+    print("\nShared video folder:")
+    gc3_videos.tidy()
     if failed:
         sys.exit(1)
 
