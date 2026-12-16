@@ -180,6 +180,68 @@ class Validation(unittest.TestCase):
         self.assertTrue(errors)
 
 
+class SundayMoments(unittest.TestCase):
+    """The same pick names up to four more moments for the content page."""
+
+    def setUp(self):
+        # 600 words, half a second each: five minutes of one service.
+        self.lines = sca.build_lines(words_every(600), "A")
+        self.idx = sca.index_lines({"A": self.lines})
+        self.ad, _ = sca.clip_from_lines(self.idx, self.lines[0]["id"], self.at(40))
+
+    def at(self, seconds):
+        """The id of the line that starts nearest this second."""
+        return min(self.lines, key=lambda ln: abs(ln["start"] - seconds))["id"]
+
+    def first_word(self, line_id):
+        return self.idx["_lines"]["A"][self.idx[line_id]["pos"]]["words"][0]["w"]
+
+    def moment(self, a, b, **over):
+        start = self.at(a)
+        return {"start_line": start, "end_line": self.at(b),
+                "hook": self.first_word(start), "reason": "It lands.", **over}
+
+    def test_keeps_good_moments_best_first(self):
+        pick = {"more": [self.moment(60, 110), self.moment(130, 180), self.moment(200, 250)]}
+        kept, dropped = sca.extra_moments(pick, self.idx, self.ad)
+        self.assertEqual(dropped, [])
+        self.assertEqual(len(kept), 3)
+        self.assertLess(kept[0][1]["start"], kept[1][1]["start"])
+
+    def test_drops_overlap_with_the_ad_and_each_other(self):
+        pick = {"more": [self.moment(20, 70), self.moment(100, 150), self.moment(120, 170)]}
+        kept, dropped = sca.extra_moments(pick, self.idx, self.ad)
+        self.assertEqual(len(kept), 1)
+        self.assertTrue(any("overlaps the ad" in d for d in dropped))
+        self.assertTrue(any("overlaps another" in d for d in dropped))
+
+    def test_drops_wrong_length_and_wrong_hook(self):
+        pick = {"more": [self.moment(60, 75), self.moment(130, 180, hook="Turn with me")]}
+        kept, dropped = sca.extra_moments(pick, self.idx, self.ad)
+        self.assertEqual(kept, [])
+        self.assertEqual(len(dropped), 2)
+
+    def test_at_most_four_more(self):
+        pick = {"more": [self.moment(50 + i * 45, 85 + i * 45) for i in range(6)]}
+        kept, _ = sca.extra_moments(pick, self.idx, self.ad)
+        self.assertLessEqual(len(kept), 4)
+
+    def test_no_more_is_fine(self):
+        self.assertEqual(sca.extra_moments({}, self.idx, self.ad), ([], []))
+
+    def test_caption_is_the_hook_word_for_word(self):
+        row = sca.moment_row(2, {"id": 7, "youtube_video_id": "v", "preached_date": "2026-12-13"},
+                             self.ad, "They left. He didn't leave.", "r", "p.mp4", "m")
+        self.assertEqual(row["caption"], "They left. He didn't leave.")
+        self.assertFalse(row["is_ad"])
+        self.assertTrue(sca.moment_row(1, {"youtube_video_id": "v", "preached_date": "2026-12-13"},
+                                       self.ad, "h", "r", "p", "m")["is_ad"])
+
+    def test_moments_have_their_own_switch(self):
+        self.assertFalse(sca.switch_is_on(FakeClient([{"value": "on"}]), "x") is None)
+        self.assertEqual(sca.MOMENTS_SWITCH, "sermon_clip_moments")
+
+
 class FakeQuery:
     def __init__(self, data=None, boom=False):
         self.data, self.boom = data, boom
