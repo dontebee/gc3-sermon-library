@@ -454,6 +454,20 @@ def choose_thumb(sb, video_id, stem, video_file, workdir):
         print("  picture: could not check:", repr(e))
 
 
+def make_episode_art(sb, row, workdir):
+    """This MMM's pictures in PD's Graphics Pack theme (square for the feed, wide
+    for the page). PD, Dec 16 2026: "Yes, make all 24", and one each week after.
+    Never fails the run: the feed falls back to the show art."""
+    try:
+        import mmm_pack_art
+        if sb.table("podcast_art").select("video_id").eq("video_id", row["youtube_video_id"]).limit(1).execute().data:
+            print("  art: already made; left as it is.")
+            return
+        mmm_pack_art.store_episode_art(sb, row, os.path.join(workdir, "art"))
+    except Exception as e:
+        print("  art: could not make this MMM's pictures; the feed uses the show art:", repr(e)[:300])
+
+
 def auto_publish_on(sb):
     try:
         rows = sb.table("podcast_settings").select("auto_publish").eq("id", 1).limit(1).execute().data
@@ -662,6 +676,11 @@ def main():
     ok = failed = 0
     for r in rows:
         t0 = time.time()
+        if UPLOAD and sb:
+            # The pictures need only the title and date, so they are made even
+            # when YouTube holds back the audio.
+            with tempfile.TemporaryDirectory() as tmp:
+                make_episode_art(sb, r, tmp)
         good = process(r, sb, args.out)
         if args.out:
             log_try(args.out, r, good, time.time() - t0)

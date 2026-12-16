@@ -17,7 +17,15 @@ Text sits behind PD, never over his face.
   python mmm_pack_art.py --show --out ./art
   python mmm_pack_art.py --show --upload        the cover into podcast/mmm/show-art-3000.jpg
   python mmm_pack_art.py --title "Who's Report Will You Believe" --date 2026-12-14 --out ./art
+  python mmm_pack_art.py --episodes --out ./art     every MMM's art, saved for a look
+  python mmm_pack_art.py --episodes --upload        every MMM's art into podcast/mmm/art/
+
+PD, Dec 16 2026: "Yes, make all 24". Every MMM gets two pictures: a 3000 x 3000
+square (the feed's episode art, which Apple and Spotify show) and a 1280 x 720
+wide one (the pack's replay thumbnail). The Monday pull makes them for each
+new MMM. podcast_art records what was made, and the feed reads it.
 """
+import re
 import argparse
 import datetime
 import os
@@ -284,7 +292,10 @@ def render_episode(title, date=None):
     canvas = Image.fromarray(bg.astype(np.uint8)).convert("RGBA")
 
     pd = pd_layer(1000 * S)
-    paste_with_shadow(canvas, pd, (int(W - 40 * S - pd.width), int(36 * S)), 48 * S, 24 * S)
+    pdx, pdy = int(W - 40 * S - pd.width), int(36 * S)
+    paste_with_shadow(canvas, pd, (pdx, pdy), 48 * S, 24 * S)
+    face = face_box(pdx, pdy, pd.width, pd.height)
+    boxes = []
 
     d = ImageDraw.Draw(canvas)
     # Top left: MONDAY MORNING + gold Manna.
@@ -293,13 +304,16 @@ def render_episode(title, date=None):
     d.text((x, 56 * S + 14 * S), "MONDAY MORNING", font=mm, fill=CREAM)
     x += d.textlength("MONDAY MORNING", font=mm) + 12 * S
     gold_text(canvas, (x, 56 * S), "Manna", fraunces_it(44 * S))
+    boxes.append(d.textbbox((x, 56 * S), "Manna", font=fraunces_it(44 * S)))
 
     # The title: condensed black, last word gold.
     words = title.upper().split()
-    lines, f = _fit_title(words, lambda s: archivo(s), 640 * S, 112 * S, 60 * S, 3)
+    # Stop short of PD, so the words stay in the sky and off him.
+    lines, f = _fit_title(words, lambda s: archivo(s), pdx - 28 * S - 64 * S, 112 * S, 56 * S, 3)
     lead = int(f.size * 0.88)
     y = 180 * S
     for i, ln in enumerate(lines):
+        boxes.append(ImageDraw.Draw(canvas).textbbox((64 * S, y), ln, font=f))
         if i == len(lines) - 1:
             lay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
             ImageDraw.Draw(lay).text((64 * S, y + 8 * S), ln, font=f, fill=(10, 8, 30, 128))
@@ -310,11 +324,7 @@ def render_episode(title, date=None):
         y += lead
 
     # Bottom left pill: date and #MMM.
-    if date:
-        dt = date if isinstance(date, datetime.date) else datetime.date.fromisoformat(str(date))
-        label = f"{dt.strftime('%b')} {dt.day}, {dt.year}  ·  #MMM".upper()
-    else:
-        label = "#MMM"
+    label = _date_label(date)
     lab = archivo(17 * S, weight=700, width=100)
     tw = sum(d.textlength(c, font=lab) for c in label) + 0.18 * lab.size * (len(label) - 1)
     ph = 44 * S
@@ -324,8 +334,118 @@ def render_episode(title, date=None):
     d.ellipse((px + 20 * S, py + ph / 2 - 5 * S, px + 30 * S, py + ph / 2 + 5 * S), fill=ACCENT)
     spaced(d, (px + 40 * S, py + (ph - lab.size) / 2 - 1 * S), label, lab, CREAM, 0.18 * lab.size)
 
+    check_face(face, boxes, title)
     out = overlay_grain(canvas.convert("RGB"), S)
     return out.resize((1280, 720), Image.LANCZOS)
+
+
+# PD's face in pd-cutout.png, as fractions of the cut-out (left, top, right, bottom),
+# padded. PD: "Don't ever cover faces." Every picture checks its words against it.
+FACE = (0.36, 0.0, 0.74, 0.29)
+
+
+def face_box(x, y, w, h):
+    return (x + FACE[0] * w, y + FACE[1] * h, x + FACE[2] * w, y + FACE[3] * h)
+
+
+def _overlaps(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def check_face(face, boxes, what):
+    for b in boxes:
+        if _overlaps(face, b):
+            raise RuntimeError(f"{what}: words would touch PD's face; not saved")
+
+
+def clean_title(t):
+    """Same as the Hub's cleanTitle: "Take a STEP...  - #MMM" -> "Take a STEP..."."""
+    s = re.sub(r"\s+", " ", t or "").strip()
+    s = re.sub(r"\s*[-–—|]\s*(#?MMM|Monday Morning Manna!?)\s*$", "", s, flags=re.I).strip()
+    s = re.sub(r"\s*#MMM\s*$", "", s, flags=re.I).strip()
+    return s or "Monday Morning Manna"
+
+
+def _date_label(date):
+    if not date:
+        return "#MMM"
+    dt = date if isinstance(date, datetime.date) else datetime.date.fromisoformat(str(date)[:10])
+    return f"{dt.strftime('%b')} {dt.day}, {dt.year}  ·  #MMM".upper()
+
+
+def render_episode_square(title, date=None, size=3000, cast=0.65):
+    """3000 x 3000 episode art for the feed: the show art's sky, sun and PD, with the
+    episode's title in the open sky on the left, so it reads as this week's MMM
+    and never touches PD."""
+    S = size
+    u = S / 1080.0
+    bg = linear_bg(S, S, [(0, hexrgb("0A0F24")), (0.40, hexrgb("1B1940")), (0.72, hexrgb("5A2A4A")), (1, hexrgb("C2552A"))], 180)
+    bg = radial(bg, 905 * u, 400 * u, 400 * u, [(0, ACCENT), (1, ACCENT)], [(0, 0.66), (0.68, 0.0), (1, 0.0)])
+    bg = sun(bg, 905 * u, 400 * u, 170 * u, ACCENT)
+    canvas = Image.fromarray(bg.astype(np.uint8)).convert("RGBA")
+    boxes = []
+    d = ImageDraw.Draw(canvas)
+
+    # Top left: MONDAY MORNING, then gold "Manna".
+    mm = archivo(46 * u)
+    spaced(d, (64 * u, 70 * u), "MONDAY MORNING", mm, CREAM, 0.06 * mm.size)
+    boxes.append((64 * u, 70 * u, 64 * u + 520 * u, 70 * u + 50 * u))
+    mf = fraunces_it(176 * u)
+    gold_text(canvas, (52 * u, 108 * u), "Manna", mf)
+    boxes.append(ImageDraw.Draw(canvas).textbbox((52 * u, 108 * u), "Manna", font=mf))
+
+    # PD, bottom right; placed first in the maths so the title column stops short of him.
+    pd = pd_layer(800 * u, cast=cast)
+    px, py = int(S - pd.width + 110 * u), int(S - pd.height)
+    face = face_box(px, py, pd.width, pd.height)
+    col_right = min(px + 0.08 * pd.width, S * 0.62) - 24 * u
+
+    # The title: condensed black, last line gold, in the open sky on the left.
+    # It fills the sky between "Manna" and the date pill, as big as fits.
+    words = title.upper().split()
+    top, bottom = 400 * u, S - 60 * u - 76 * u - 56 * u
+    for big in range(int(132 * u), int(60 * u) - 1, -int(4 * u) or -1):
+        lines, f = _fit_title(words, lambda s: archivo(s), col_right - 64 * u, big, 60 * u, 4)
+        lead = int(f.size * 0.9)
+        if len(lines) * lead <= bottom - top:
+            break
+    y = max(top, min(560 * u, (top + bottom) / 2 - len(lines) * lead / 2 - 0.05 * f.size))
+    for i, ln in enumerate(lines):
+        bb = ImageDraw.Draw(canvas).textbbox((64 * u, y), ln, font=f)
+        boxes.append(bb)
+        if i == len(lines) - 1:
+            lay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            ImageDraw.Draw(lay).text((64 * u, y + 8 * u), ln, font=f, fill=(10, 8, 30, 128))
+            canvas.alpha_composite(lay.filter(ImageFilter.GaussianBlur(20 * u)))
+            gold_text(canvas, (64 * u, y), ln, f)
+        else:
+            shadow_text(canvas, (64 * u, y), ln, f, CREAM, 36 * u, 6 * u, 0.45)
+        y += lead
+
+    paste_with_shadow(canvas, pd, (px, py), 48 * u, 24 * u)
+
+    # Ember fade, then the date pill bottom left.
+    fade = np.zeros((S, S, 4), np.uint8)
+    hgt = int(240 * u)
+    fade[S - hgt:, :, :3] = hexrgb("C2552A")
+    fade[S - hgt:, :, 3] = np.linspace(0, 255, hgt).astype(np.uint8)[:, None]
+    canvas.alpha_composite(Image.fromarray(fade))
+
+    label = _date_label(date)
+    lab = archivo(30 * u, weight=700, width=100)
+    d = ImageDraw.Draw(canvas)
+    tw = sum(d.textlength(c, font=lab) for c in label) + 0.16 * lab.size * (len(label) - 1)
+    ph = 76 * u
+    bx, by = 60 * u, S - 60 * u - ph
+    pill = (bx, by, bx + 30 * u + 22 * u + 30 * u + tw, by + ph)
+    boxes.append(pill)
+    glass_pill(canvas, pill, int(ph / 2))
+    d = ImageDraw.Draw(canvas)
+    d.ellipse((bx + 30 * u, by + ph / 2 - 8 * u, bx + 46 * u, by + ph / 2 + 8 * u), fill=ACCENT)
+    spaced(d, (bx + 30 * u + 30 * u, by + (ph - lab.size) / 2 - 2 * u), label, lab, CREAM, 0.16 * lab.size)
+
+    check_face(face, boxes, title)
+    return overlay_grain(canvas.convert("RGB"), u * 0.5)
 
 
 def save(img, path):
@@ -355,6 +475,63 @@ def upload_cover(art, jpg):
     print("cover uploaded:", public, f"({os.path.getsize(jpg) // 1024} KB)")
 
 
+ART_PREFIX = "mmm/art"
+MMM_OR = ("title.ilike.%#mmm%,title.ilike.%monday morning manna%,series.ilike.%manna%,"
+          "series.eq.MMM,series.eq.#MMM")
+
+
+def mmm_rows(sb, only=None):
+    """Every MMM the Hub's /manna page lists: PD's own, with a YouTube video."""
+    q = (sb.table("sermons").select("youtube_video_id,title,preached_date")
+         .not_.is_("youtube_video_id", "null").eq("speaker", "PD").or_(MMM_OR))
+    if only:
+        q = q.eq("youtube_video_id", only)
+    rows = q.order("preached_date", desc=True).limit(300).execute().data or []
+    seen, out = set(), []
+    for r in rows:
+        if r["youtube_video_id"] not in seen:
+            seen.add(r["youtube_video_id"])
+            out.append(r)
+    return out
+
+
+def episode_art(title, date, outdir, vid):
+    """Both pictures for one MMM, saved in outdir. Returns (square_jpg, wide_jpg)."""
+    os.makedirs(outdir, exist_ok=True)
+    sq = os.path.join(outdir, f"{vid}-square.jpg")
+    wd = os.path.join(outdir, f"{vid}-wide.jpg")
+    render_episode_square(title, date).save(sq, "JPEG", quality=84, subsampling=0, optimize=True, progressive=True)
+    render_episode(title, date).save(wd, "JPEG", quality=90, subsampling=0, optimize=True, progressive=True)
+    return sq, wd
+
+
+def store_episode_art(sb, row, workdir):
+    """Make and store one MMM's art: podcast/mmm/art/<video>-square.jpg and -wide.jpg,
+    then a podcast_art row the feed reads. Never prints a key."""
+    vid = row["youtube_video_id"]
+    title = clean_title(row.get("title"))
+    sq, wd = episode_art(title, row.get("preached_date"), workdir, vid)
+    paths = {}
+    for kind, local in (("square", sq), ("wide", wd)):
+        path = f"{ART_PREFIX}/{vid}-{kind}.jpg"
+        with open(local, "rb") as fh:
+            sb.storage.from_("podcast").upload(path, fh.read(), {"content-type": "image/jpeg", "upsert": "true",
+                                                                 "cache-control": "3600"})
+        paths[kind] = path
+    sb.table("podcast_art").upsert({
+        "video_id": vid, "square_path": paths["square"], "wide_path": paths["wide"], "title": title,
+        "made_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }).execute()
+    print(f"  art: {title} ({os.path.getsize(sq) // 1024} KB square, {os.path.getsize(wd) // 1024} KB wide)")
+    return paths
+
+
+def _client():
+    import gc3_env
+    from supabase import create_client
+    return create_client(gc3_env.supabase_url(), gc3_env.service_key(required=True))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--title")
@@ -363,6 +540,8 @@ def main():
     ap.add_argument("--out", default=".")
     ap.add_argument("--upload", action="store_true",
                     help="with --show: put the cover in the public podcast bucket (mmm/show-art-3000.jpg)")
+    ap.add_argument("--episodes", action="store_true", help="art for every MMM on /manna")
+    ap.add_argument("--only", help="with --episodes: one YouTube video id")
     a = ap.parse_args()
     if a.show:
         art = render_show()
@@ -371,6 +550,24 @@ def main():
         print("saved", p)
         if a.upload:
             upload_cover(art, os.path.join(a.out, "show-art-3000.jpg"))
+    if a.episodes:
+        sb = _client()
+        rows = mmm_rows(sb, a.only)
+        print(f"{len(rows)} MMM episodes")
+        made, failed = 0, []
+        for r in rows:
+            try:
+                if a.upload:
+                    store_episode_art(sb, r, os.path.join(a.out, "mmm-episode-art"))
+                else:
+                    sq, wd = episode_art(clean_title(r.get("title")), r.get("preached_date"),
+                                         os.path.join(a.out, "mmm-episode-art"), r["youtube_video_id"])
+                    print("  saved", sq)
+                made += 1
+            except Exception as e:
+                failed.append(r["youtube_video_id"])
+                print(f"  FAILED {r.get('preached_date')} {r.get('title')}: {e}")
+        print(f"done: {made} made, {len(failed)} failed" + (f" ({', '.join(failed)})" if failed else ""))
     if a.title:
         p = os.path.join(a.out, f"{a.date or 'undated'}-episode-art.jpg")
         save(render_episode(a.title, a.date), p)
