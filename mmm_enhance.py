@@ -7,7 +7,8 @@ Free and local. Two levels:
 
   clean   ffmpeg only, nothing to install: rumble cut, steady-noise removal
           that follows the room, a little less mud, a little more presence,
-          softer "s" sounds, gentle leveling, then Apple's -16 LUFS.
+          softer "s" sounds, gentle leveling. Since Dec 16 2026 this is PD's
+          approved "matched v3" sound at -13 LUFS (see CLEAN_CHAIN).
   ai      the same, after DeepFilterNet (a free, open-source voice cleanup
           model that runs on the PC's processor) takes out room noise and
           echo first. Only used when DeepFilterNet is installed.
@@ -33,17 +34,38 @@ import tempfile
 TARGET_LUFS, TARGET_TP, TARGET_LRA = -16.0, -1.0, 11.0
 MP3_BITRATE, SAMPLE_RATE = "128k", "44100"
 
-# The cleanup chain, in order. Gentle on purpose: a voice that sounds
-# processed is worse than a little room noise.
+# PD's approved sound (Dec 16 2026): "matched v3", loud and full like Craig
+# Groeschel's leadership podcast but smoothed on his loud, emotional moments
+# ("I like the Less Muddy clip, but it still seems a little harsh. Can you
+# smooth it out some, just a little bit?"). Tuned on the Dec 14 original.
+#
+# The dynamic EQs' thresholds are plain levels, so every episode is first set
+# to the level that clip was tuned at (PRE_LUFS), then shaped, then brought to
+# about -13 LUFS by driving an oversampled limiter as hard as v3 did, which that keeps peaks under -1 dBTP.
+# Levels are measured on the mono audio this script works in. v3 was shaped
+# and limited in stereo, then folded to mono, which adds 3 dB after the
+# limiter; the +3.01 dB after LIMITER does the same, so peaks land near -1 dBTP
+# and loudness near -13 LUFS, as in the clip PD approved.
+PRE_LUFS, INTO_LIMITER_LUFS = -29.0, -12.4
 CLEAN_CHAIN = ",".join([
-    "highpass=f=75",                                   # rumble, mic bumps, HVAC
-    "lowpass=f=15000",                                 # hiss above the voice
-    "afftdn=nr=10:nf=-42:tn=1",                        # steady noise, tracked as the room changes
-    "equalizer=f=250:t=q:w=1.0:g=-2",                  # less mud
-    "equalizer=f=3500:t=q:w=1.2:g=2",                  # more presence and clarity
-    "deesser=i=0.35:m=0.5:f=0.5",                      # softer "s" sounds
-    "acompressor=threshold=-21dB:ratio=2.5:attack=15:release=250:makeup=2",  # even out loud and soft
+    "highpass=f=50",                                   # rumble under the voice
+    "equalizer=f=90:t=q:w=0.9:g=7.5",                  # weight and warmth
+    "equalizer=f=180:t=q:w=1:g=1",
+    "equalizer=f=350:t=q:w=1.2:g=-3.5",                # less mud ("Less Muddy")
+    "equalizer=f=700:t=q:w=1:g=1",
+    "equalizer=f=1500:t=q:w=1:g=-2",
+    "equalizer=f=3000:t=q:w=1:g=-2.5",                 # a little less edge
+    "equalizer=f=5000:t=q:w=1:g=-4.5",
+    # cuts 3.2 kHz only when it gets loud: the harshness when PD pushes
+    "adynamicequalizer=dfrequency=3200:dqfactor=1.2:tfrequency=3200:tqfactor=1.2:threshold=0.012"
+    ":ratio=3:range=5:attack=5:release=120:mode=cutabove",
+    # softens sharp "s" sounds only when they get sharp
+    "adynamicequalizer=dfrequency=6500:dqfactor=1.5:tfrequency=6500:tqfactor=1.5:threshold=0.01"
+    ":ratio=3:range=6:attack=2:release=80:mode=cutabove",
+    "acompressor=threshold=-24dB:ratio=2.5:attack=15:release=250:makeup=4",   # even out loud and soft
+    "acompressor=threshold=-10dB:ratio=1.5:attack=20:release=150",            # a light second pass
 ])
+LIMITER = "aresample=192000,alimiter=limit=0.63:attack=7:release=150:level=false,aresample=44100,volume=3.01dB"
 
 
 def run(cmd):
@@ -82,7 +104,7 @@ def _deepfilter(src_wav, workdir):
 
 
 def enhance(src, dst, ai=False, start=None, seconds=None, extra=""):
-    """Clean src into a podcast MP3 at dst. Returns the measured loudness after, or None.
+    """Clean src into a podcast MP3 at dst (matched v3). Returns the measured loudness after, or None.
 
     extra: more ffmpeg filters run after the cleanup and before loudness (the
     podcast cut uses it for its short fade in and fade out).
@@ -101,9 +123,15 @@ def enhance(src, dst, ai=False, start=None, seconds=None, extra=""):
                 work = _deepfilter(wav, tmp) or wav
             else:
                 print("  DeepFilterNet is not installed; using the ffmpeg cleanup alone.")
-        chain = CLEAN_CHAIN + ("," + extra if extra else "")
-        m = _loudnorm_measure(work, chain)
-        af = chain + "," + _loudnorm(m) + ",alimiter=limit=0.85:level=false"
+        m0 = _loudnorm_measure(work, "")
+        if not m0:
+            print("  ffmpeg could not measure", src)
+            return None
+        pre = PRE_LUFS - float(m0["input_i"])
+        chain = f"volume={pre:.2f}dB," + CLEAN_CHAIN + ("," + extra if extra else "")
+        m1 = _loudnorm_measure(work, chain)
+        gain = INTO_LIMITER_LUFS - float(m1["input_i"]) if m1 else 0.0
+        af = chain + f",volume={gain:.2f}dB," + LIMITER
         r = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", work, "-af", af,
                  "-ac", "1", "-ar", SAMPLE_RATE, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])
         if r.returncode != 0 or not os.path.exists(dst):
