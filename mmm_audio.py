@@ -96,6 +96,8 @@ WITH_VIDEO = os.environ.get("MMM_VIDEO") == "1"
 VIDEO_FORMAT = ("bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/"
                 "b[ext=mp4][height<=1080]/bv*[height<=1080]+ba")
 DAYS = int(os.environ.get("MMM_DAYS") or 21)
+# Audio cleanup (mmm_enhance.py): "" off, "1" ffmpeg cleanup, "2" with DeepFilterNet.
+ENHANCE = (os.environ.get("PODCAST_ENHANCE") or "").strip()
 
 
 def run(cmd, **kw):
@@ -529,7 +531,16 @@ def process(row, sb, outdir):
         ostream = next((s for s in oinfo.get("streams", []) if s.get("codec_type") == "audio"), {})
         measured = measure_loudness(orig)
         mp3 = os.path.join(tmp, "podcast.mp3")
-        if not make_mp3(orig, mp3, measured):
+        if ENHANCE:
+            # PD, Dec 16 2026: Adobe-style cleanup "added to the mana stuff".
+            # Off until he has heard the before and after (PODCAST_ENHANCE=1, or 2 for the AI model).
+            import mmm_enhance
+            made = mmm_enhance.enhance(orig, mp3, ai=ENHANCE == "2") is not None
+            print("  cleanup:", "on" if made else "failed, using plain loudness instead")
+            if not made and not make_mp3(orig, mp3, measured):
+                print("  FAILED: ffmpeg could not make the MP3.")
+                return False
+        elif not make_mp3(orig, mp3, measured):
             print("  FAILED: ffmpeg could not make the MP3.")
             return False
         minfo = probe(mp3)
