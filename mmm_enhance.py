@@ -81,8 +81,12 @@ def _deepfilter(src_wav, workdir):
     return hits[0]
 
 
-def enhance(src, dst, ai=False, start=None, seconds=None):
-    """Clean src into a podcast MP3 at dst. Returns the measured loudness after, or None."""
+def enhance(src, dst, ai=False, start=None, seconds=None, extra=""):
+    """Clean src into a podcast MP3 at dst. Returns the measured loudness after, or None.
+
+    extra: more ffmpeg filters run after the cleanup and before loudness (the
+    podcast cut uses it for its short fade in and fade out).
+    """
     with tempfile.TemporaryDirectory() as tmp:
         wav = os.path.join(tmp, "in.wav")
         cut = (["-ss", str(start)] if start is not None else []) + (["-t", str(seconds)] if seconds else [])
@@ -97,8 +101,9 @@ def enhance(src, dst, ai=False, start=None, seconds=None):
                 work = _deepfilter(wav, tmp) or wav
             else:
                 print("  DeepFilterNet is not installed; using the ffmpeg cleanup alone.")
-        m = _loudnorm_measure(work, CLEAN_CHAIN)
-        af = CLEAN_CHAIN + "," + _loudnorm(m) + ",alimiter=limit=0.85:level=false"
+        chain = CLEAN_CHAIN + ("," + extra if extra else "")
+        m = _loudnorm_measure(work, chain)
+        af = chain + "," + _loudnorm(m) + ",alimiter=limit=0.85:level=false"
         r = run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", work, "-af", af,
                  "-ac", "1", "-ar", SAMPLE_RATE, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, dst])
         if r.returncode != 0 or not os.path.exists(dst):
