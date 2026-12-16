@@ -211,7 +211,10 @@ def glass_pill(canvas, box, radius, dot=None):
     d.rounded_rectangle((x0, y0, x1, y1), radius=radius, outline=(255, 255, 255, 72), width=max(1, int(radius) // 14))
 
 
-def render_show(size=3000, cast=0.65):
+# PD, Dec 16 2026: "I actually like the electric blue suit better" and "The cover
+# should, but not the other ones": the cover shows his natural colours; the square
+# episode pictures keep the warm cast.
+def render_show(size=3000, cast=0.0):
     """The 3000 x 3000 show art: the pack's square post with PD, built for a small tile."""
     S = size
     u = S / 1080.0
