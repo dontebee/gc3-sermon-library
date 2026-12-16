@@ -4,7 +4,7 @@ PD, Dec 15 2026: "We made Monday Manna labels together. That's what the
 original theme is." The theme is the "Monday Morning Manna Graphics Pack"
 canvas PD made with Claude: a sunrise sky (night blue to plum to ember), a
 glowing sun, PD's cut-out photo, "Manna" in gold italic Fraunces and
-MONDAY MORNING in condensed black Archivo, a fine grain over all of it.
+MONDAY MORNING in condensed black Archivo. No grain: PD, Dec 16 2026, "I want that gone."
 
 PD also asked that "the primary mana artwork with me on it should be the
 show artwork", so the show art is the pack's square post rebuilt at
@@ -117,20 +117,14 @@ def sun(base, cx, cy, r, accent):
 
 
 def overlay_grain(img, scale, opacity=0.6):
-    """mix-blend-mode: overlay with the pack's grain tile at background-size 320px * scale."""
-    w, h = img.size
-    tile = Image.open(GRAIN).convert("L")
-    ts = max(8, int(320 * scale))
-    tile = tile.resize((ts, ts), Image.BICUBIC)
-    g = Image.new("L", (w, h))
-    for y in range(0, h, ts):
-        for x in range(0, w, ts):
-            g.paste(tile, (x, y))
-    a = np.asarray(img.convert("RGB"), np.float32) / 255
-    b = (np.asarray(g, np.float32) / 255)[..., None]
-    ov = np.where(a < 0.5, 2 * a * b, 1 - 2 * (1 - a) * (1 - b))
-    out = a * (1 - opacity) + ov * opacity
-    return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8))
+    """No grain. PD, Dec 16 2026, on the pack's grain: "it used to be a clean picture...
+    it's like dust or whatever... I want that gone." (It was also applied far
+    stronger than the pack's, which shows its grain at 18%.) What is left is an
+    invisible dither, one shade at most, so the sky's gradient keeps no bands."""
+    a = np.asarray(img.convert("RGB"), np.float32)
+    rng = np.random.default_rng(7)
+    a = a + rng.uniform(-0.5, 0.5, a.shape[:2])[..., None]
+    return Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8))
 
 
 CAST = [(0.0, hexrgb("0A0F24")), (0.30, hexrgb("5A2A4A")), (0.58, hexrgb("C2552A")),
