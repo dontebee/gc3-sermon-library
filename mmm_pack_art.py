@@ -15,6 +15,7 @@ and his face. Episode art follows the pack's replay thumbnail.
 Text sits behind PD, never over his face.
 
   python mmm_pack_art.py --show --out ./art
+  python mmm_pack_art.py --show --upload        the cover into podcast/mmm/show-art-3000.jpg
   python mmm_pack_art.py --title "Who's Report Will You Believe" --date 2026-12-14 --out ./art
 """
 import argparse
@@ -335,17 +336,41 @@ def save(img, path):
         img.save(path, "JPEG", quality=94, subsampling=0, optimize=True, progressive=True)
 
 
+COVER_PATH = "mmm/show-art-3000.jpg"
+
+
+def upload_cover(art, jpg):
+    """The podcast cover: 3000 x 3000 RGB JPEG (Apple and Spotify), into the public
+    podcast bucket, then podcast_settings.art_url points at it. The feed stays as
+    it is (off until launch). Prints only the public address, never a key."""
+    import gc3_env
+    from supabase import create_client
+    art.convert("RGB").save(jpg, "JPEG", quality=86, subsampling=0, optimize=True, progressive=True)
+    url, key = gc3_env.supabase_url(), gc3_env.service_key(required=True)
+    sb = create_client(url, key)
+    with open(jpg, "rb") as fh:
+        sb.storage.from_("podcast").upload(COVER_PATH, fh.read(), {"content-type": "image/jpeg", "upsert": "true"})
+    public = f"{url.rstrip('/')}/storage/v1/object/public/podcast/{COVER_PATH}"
+    sb.table("podcast_settings").update({"art_url": public}).eq("id", 1).execute()
+    print("cover uploaded:", public, f"({os.path.getsize(jpg) // 1024} KB)")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--title")
     ap.add_argument("--date")
     ap.add_argument("--show", action="store_true")
     ap.add_argument("--out", default=".")
+    ap.add_argument("--upload", action="store_true",
+                    help="with --show: put the cover in the public podcast bucket (mmm/show-art-3000.jpg)")
     a = ap.parse_args()
     if a.show:
+        art = render_show()
         p = os.path.join(a.out, "mmm-show-art-3000.png")
-        save(render_show(), p)
+        save(art, p)
         print("saved", p)
+        if a.upload:
+            upload_cover(art, os.path.join(a.out, "show-art-3000.jpg"))
     if a.title:
         p = os.path.join(a.out, f"{a.date or 'undated'}-episode-art.jpg")
         save(render_episode(a.title, a.date), p)
