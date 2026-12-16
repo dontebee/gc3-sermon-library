@@ -23,6 +23,14 @@ What it does, in order:
      version. The 9:16 never crops: the full frame sits over a blurred copy
      of itself, and the captions go in the band below it, never on a face.
   7. Uploads both files and inserts the row.
+  8. Sunday moments (PD, 16 Dec 2026: "let's build 3 to 5 of the most
+     powerful moments... the same thing that we would use for the ad is what
+     we would put in the content page as well"). The same pick also names up
+     to four more moments. With app_config sermon_clip_moments = 'on' (its
+     own switch, off by default), each is cut as a vertical reel and filed in
+     sermon_moments with the ad clip as rank 1, for the Hub's content page.
+     Their caption draft is the moment's own first sentence, word for word.
+     Nothing here posts anywhere.
 
 Env vars:
   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   the database (the
@@ -58,6 +66,9 @@ FONT_NAME = "Playfair Display Medium"   # the family name inside the file
 SWITCH_KEY = "sermon_clip_ad"
 OFF_MESSAGE = "sermon_clip_ad is off; nothing done"
 TABLE = "ns_sermon_clips"
+MOMENTS_SWITCH = "sermon_clip_moments"
+MOMENTS_TABLE = "sermon_moments"
+MAX_MORE = 4                      # the ad clip plus up to four: 3 to 5 in all
 BUCKET = "sermon-clips"
 LOOKBACK_DAYS = 8
 MIN_CLIP, MAX_CLIP = 30.0, 90.0   # seconds of sermon, before the end card
@@ -95,13 +106,13 @@ def connect():
         return None
 
 
-def switch_is_on(client):
+def switch_is_on(client, key=SWITCH_KEY):
     """True only when app_config says exactly 'on'. Every failure is off."""
     if client is None:
         return False
     try:
         rows = (client.table("app_config").select("value")
-                .eq("key", SWITCH_KEY).limit(1).execute().data) or []
+                .eq("key", key).limit(1).execute().data) or []
     except Exception as e:
         print(f"  could not read app_config ({e})")
         return False
@@ -473,6 +484,20 @@ PICK_TOOL = {
             "headline": {"type": "string", "description": "Ad headline, 40 characters or fewer."},
             "long_headline": {"type": "string", "description": "Ad long headline, 90 characters or fewer."},
             "description": {"type": "string", "description": "Ad description, 90 characters or fewer."},
+            "more": {
+                "type": "array",
+                "description": "Two to four more moments for vertical reels, best first. Same rules, no overlap.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "start_line": {"type": "string"},
+                        "end_line": {"type": "string"},
+                        "hook": {"type": "string", "description": "The moment's first sentence, verbatim."},
+                        "reason": {"type": "string", "description": "Why a stranger would stop and share it."},
+                    },
+                    "required": ["start_line", "end_line", "hook", "reason"],
+                },
+            },
         },
         "required": ["start_line", "end_line", "hook", "reason",
                      "headline", "long_headline", "description"],
@@ -509,6 +534,12 @@ the words "dropped" or "divine"; no clickbait and no press-release tone ("join u
 hook is the clip's first sentence, quoted verbatim from the transcript (you may add punctuation and
 capitals, never change words). reason is one or two sentences on why a stranger would stop.
 
+Then, in "more", name two to four MORE moments from the same Sunday for vertical reels on Facebook,
+Instagram and TikTok: the next strongest, most shareable moments, best first. Each follows the same
+moment rules above (30 to 90 seconds, one continuous stretch, one service, strong open, ends on the
+payoff, nothing private). They must not overlap the ad pick or each other. Give each its own hook
+(its first sentence, verbatim) and reason. The ad pick stays the single strongest moment.
+
 Answer only by calling save_pick."""
 
 
@@ -516,7 +547,7 @@ def ask_model(prompt, model, api_key):
     import anthropic
     client = anthropic.Anthropic(api_key=api_key)
     msg = client.messages.create(
-        model=model, max_tokens=1500, tools=[PICK_TOOL],
+        model=model, max_tokens=3000, tools=[PICK_TOOL],
         tool_choice={"type": "tool", "name": "save_pick"},
         messages=[{"role": "user", "content": prompt}])
     for b in msg.content:
@@ -551,6 +582,60 @@ def choose_clip(services, lines_by_svc, model, api_key, ask=ask_model):
                   + json.dumps(pick, ensure_ascii=False) + "\n\nReasons:\n- "
                   + "\n- ".join(errors) + "\n\nFix every reason and call save_pick again.")
     return pick, None, errors
+
+
+def _overlaps(a, b):
+    return a["svc"] == b["svc"] and a["start"] < b["end"] and b["start"] < a["end"]
+
+
+def extra_moments(pick, index, ad_clip):
+    """The pick's other moments that pass the same checks as the ad's moment.
+
+    Each must be a real 30 to 90 second stretch, open on its own hook, carry
+    no giving logistics and overlap neither the ad clip nor another kept
+    moment. A moment that fails is dropped, never repaired, and never holds
+    up the ad. Returns ([(moment, clip)], [reasons for each drop]).
+    """
+    kept, dropped = [], []
+    more = pick.get("more") if isinstance(pick, dict) else None
+    if not isinstance(more, list):
+        return kept, dropped
+    for n, m in enumerate(more[:MAX_MORE], start=2):
+        if not isinstance(m, dict):
+            dropped.append(f"moment {n}: not an object")
+            continue
+        clip, errors = clip_from_lines(index, m.get("start_line"), m.get("end_line"))
+        if clip:
+            hook = _norm(str(m.get("hook") or ""))[:3]
+            opening = _norm(clip["transcript"])[:25]
+            if not hook or not any(opening[i:i + len(hook)] == hook for i in range(len(opening))):
+                errors.append("hook does not match the first words of the moment")
+            low = clip["transcript"].lower()
+            if any(ph in low for ph in GIVING_LOGISTICS):
+                errors.append("includes giving logistics")
+            if ad_clip and _overlaps(clip, ad_clip):
+                errors.append("overlaps the ad clip")
+            if any(_overlaps(clip, c) for _, c in kept):
+                errors.append("overlaps another moment")
+        if not str(m.get("reason") or "").strip():
+            errors.append("reason is empty")
+        if errors or not clip:
+            dropped.append(f"moment {n}: " + "; ".join(errors or ["no clip"]))
+            continue
+        kept.append(({"hook": m["hook"].strip(), "reason": m["reason"].strip()}, clip))
+    return kept, dropped
+
+
+def moment_row(rank, svc, clip, hook, reason, portrait_path, model):
+    """One sermon_moments row. The caption draft is the moment's own first
+    sentence, word for word: PD's words, nothing added."""
+    return {
+        "sermon_id": svc.get("id"), "source_video_id": svc["youtube_video_id"],
+        "preached_date": str(svc["preached_date"])[:10], "rank": rank,
+        "start_seconds": clip["start"], "end_seconds": clip["end"],
+        "hook": hook, "caption": hook, "transcript": clip["transcript"], "reason": reason,
+        "portrait_path": portrait_path, "is_ad": rank == 1, "status": "ready", "picked_by": model,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -796,14 +881,49 @@ def main():
             "status": "ready", "picked_by": model,
         }
 
+        # The other moments from the same pick: vertical reels for the content page.
+        moments_on = DRY_RUN or switch_is_on(client, MOMENTS_SWITCH)
+        moment_files, moment_rows = [], []
+        if moments_on:
+            kept, dropped = extra_moments(pick, index_lines(lines_by_svc), clip)
+            for d in dropped:
+                print(f"  dropped {d}")
+            moment_rows.append(moment_row(1, svc, clip, pick["hook"].strip(), pick["reason"].strip(),
+                                          row["portrait_path"], model))
+            for rank, (m, mclip) in enumerate(kept, start=2):
+                msvc = by_svc[mclip["svc"]]
+                mvid = msvc["youtube_video_id"]
+                mdir = os.path.join(tmp, f"m{rank}")
+                os.makedirs(mdir, exist_ok=True)
+                msrc, moff = download_section(mvid, mclip["start"], mclip["end"], mdir)
+                if not msrc:
+                    print(f"  moment {rank}: could not download; skipped")
+                    continue
+                mdur = round(mclip["end"] - mclip["start"], 3)
+                mwords = [{"w": w["w"], "start": round(w["start"] - mclip["start"], 3),
+                           "end": round(w["end"] - mclip["start"], 3)} for w in mclip["words"]]
+                mport = os.path.join(mdir, f"{mvid}-m{rank}-portrait.mp4")
+                try:
+                    render_one(msrc, moff, mdur, mwords, mport, True, mdir)
+                except RuntimeError as e:
+                    print(f"  moment {rank}: {e}; skipped")
+                    continue
+                remote = f"{date}/{mvid}-m{rank}-portrait.mp4"
+                moment_files.append((mport, remote))
+                moment_rows.append(moment_row(rank, msvc, mclip, m["hook"], m["reason"], remote, model))
+                print(f"  moment {rank}: {mmss(mclip['start'])} to {mmss(mclip['end'])} ({mdur:.1f}s): {m['hook'][:70]}")
+            print(f"Sunday moments: {len(moment_rows)} (the ad clip is rank 1)")
+
         if DRY_RUN:
             os.makedirs(OUT_DIR, exist_ok=True)
             shutil.copy(land, os.path.join(OUT_DIR, os.path.basename(land)))
             shutil.copy(port, os.path.join(OUT_DIR, os.path.basename(port)))
+            for local, _ in moment_files:
+                shutil.copy(local, os.path.join(OUT_DIR, os.path.basename(local)))
             with open(os.path.join(OUT_DIR, "summary.json"), "w", encoding="utf-8") as f:
-                json.dump({"row": row, "service_title": svc.get("title")}, f,
+                json.dump({"row": row, "moments": moment_rows, "service_title": svc.get("title")}, f,
                           ensure_ascii=False, indent=2)
-            print(f"DRY RUN: wrote both MP4s and summary.json to {OUT_DIR}; nothing stored.")
+            print(f"DRY RUN: wrote the MP4s and summary.json to {OUT_DIR}; nothing stored.")
             return 0
 
         try:
@@ -817,6 +937,18 @@ def main():
             print(f"ERROR: could not store the clip ({e}).")
             return 1
         print(f"Done. {TABLE} row for {vid} is ready for the Hub.")
+
+        # The moments are extra: a failure here never undoes the ad clip.
+        if moment_rows:
+            try:
+                for local, remote in moment_files:
+                    with open(local, "rb") as f:
+                        store.upload(remote, f.read(),
+                                     file_options={"content-type": "video/mp4", "upsert": "true"})
+                client.table(MOMENTS_TABLE).upsert(moment_rows, on_conflict="preached_date,rank").execute()
+                print(f"Done. {len(moment_rows)} Sunday moments filed in {MOMENTS_TABLE}.")
+            except Exception as e:
+                print(f"WARNING: the ad clip is stored, but the Sunday moments were not ({e}).")
         return 0
 
 
