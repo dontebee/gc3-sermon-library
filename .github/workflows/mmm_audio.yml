@@ -1,0 +1,104 @@
+name: MMM podcast audio
+
+# Saves each Monday Morning Manna's audio for the podcast: YouTube's original
+# best audio, plus a 128 kbps mono MP3 at -16 LUFS (see mmm_audio.py).
+#
+# Off until two things exist: the storage buckets "podcast" (public) and
+# "podcast-originals" (private), and the repository variable PODCAST_UPLOAD
+# set to 1. Until then the schedule does nothing.
+
+on:
+  schedule:
+    # MMM is live about 7:07 to 8:00 AM Central on Mondays. Every 15 minutes
+    # from 8:00 to 11:45 AM Central (13:00-16:45 UTC covers both CST and CDT);
+    # a run with nothing new, or a replay not ready yet, does nothing and the
+    # next run tries again.
+    - cron: '*/15 13-16 * * 1'
+  workflow_dispatch:
+    inputs:
+      video:
+        description: 'One YouTube video id (leave empty for every recent MMM)'
+        required: false
+
+jobs:
+  audio:
+    if: github.event_name != 'schedule' || vars.PODCAST_UPLOAD == '1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      # ffmpeg is not on the runner by default. A static build is one download
+      # (apt can hang for many minutes on the runner's man-db step).
+      - name: Install ffmpeg
+        run: |
+          curl -sSL --retry 3 -o /tmp/ffmpeg.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+          mkdir -p /tmp/ffmpeg && tar -xf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1
+          echo "/tmp/ffmpeg" >> "$GITHUB_PATH"
+          /tmp/ffmpeg/ffmpeg -version | head -1
+
+      # yt-dlp needs a JavaScript runtime for YouTube extraction.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      # Same saved YouTube sign-in as the weekly pull (see weekly.yml).
+      - name: Write cookies file if the YT_COOKIES secret exists
+        env:
+          YT_COOKIES_DATA: ${{ secrets.YT_COOKIES }}
+        run: |
+          if [ -n "$YT_COOKIES_DATA" ]; then
+            printf '%s' "$YT_COOKIES_DATA" | python3 -c '
+          import json, sys
+          raw = sys.stdin.read()
+          if raw.lstrip()[:1] not in "[{":
+              sys.stdout.write(raw); sys.exit()
+          data = json.loads(raw)
+          rows = data.get("cookies", data) if isinstance(data, dict) else data
+          print("# Netscape HTTP Cookie File")
+          for c in rows:
+              dom = c.get("domain", "")
+              sub = "FALSE" if c.get("hostOnly") else "TRUE"
+              if sub == "TRUE" and not dom.startswith("."):
+                  dom = "." + dom
+              pre = "#HttpOnly_" if c.get("httpOnly") else ""
+              exp = int(c.get("expirationDate") or c.get("expires") or 0)
+              sec = "TRUE" if c.get("secure") else "FALSE"
+              print("\t".join([pre + dom, sub, c.get("path", "/"), sec, str(exp), c["name"], c["value"]]))
+          ' > cookies.txt
+            echo "YT_COOKIES=cookies.txt" >> "$GITHUB_ENV"
+            echo "cookies.txt written; yt-dlp will use it"
+          else
+            echo "no YT_COOKIES secret; running without cookies"
+          fi
+
+      - name: Make the podcast audio
+        timeout-minutes: 30
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          PODCAST_UPLOAD: ${{ vars.PODCAST_UPLOAD }}
+          VIDEO: ${{ github.event.inputs.video }}
+        run: |
+          if [ -n "$VIDEO" ]; then
+            python mmm_audio.py --video "$VIDEO" --out mmm_out
+          else
+            python mmm_audio.py
+          fi
+
+      - name: Keep the files from a test run
+        if: always() && hashFiles('mmm_out/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mmm-audio
+          path: mmm_out/
+          retention-days: 7
