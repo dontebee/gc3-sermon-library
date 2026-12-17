@@ -24,8 +24,10 @@ What it does, for each row of podcast_cuts that is approved and ready:
      (PD, Dec 16 2026: "The video that we downloaded... it should also start
      and stop at that cut"). The original YouTube upload is never touched.
 
-The cut points themselves are chosen by Claude from Scribe's transcript and
-shown to PD first; this script only carries them out.
+The cut points themselves are chosen by Claude from Scribe's transcript under
+PD's rules (PD, Dec 16 2026: "I don't need to approve them. You just need to go
+ahead and make the cuts"); this script only carries them out. The podcast is
+audio only (PD, Dec 16 2026), so --video-too is no longer used for Manna.
 
   python mmm_cut.py                 # every approved, ready cut
   python mmm_cut.py --video kb6oEqmXs1Q
@@ -311,8 +313,10 @@ def _make(sb, row, args, vid, start, end):
             epu.update({"video_path": vpath, "video_bytes": vsize})
         sb.table("podcast_episodes").update(epu).eq("id", ep[0]["id"]).execute()
         print("  episode on the MMM Podcast page now uses the cut MP3.")
-    if vpath and gc3_videos.status(vid):
-        gc3_videos.done(vid, "podcast")      # audio and video cut: the podcast's part is finished
+    # PD, Dec 16 2026: "Ok Let's do audio only." The podcast is audio only now, so the
+    # podcast's part is finished once the cut MP3 is up (no video cut needed).
+    if gc3_videos.status(vid):
+        gc3_videos.done(vid, "podcast")
         print("  marked podcast done in the shared video folder.")
     return "cut"
 
