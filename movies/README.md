@@ -11,7 +11,7 @@ project `marquee-movies` was never published; neither is the live site.
 per film: rating, loved, owned, note, full app record), `marquee_meta`
 (settings incl. the TMDB key, skips, taste notes) and `marquee_pending`
 (titles waiting to be matched to a TMDB id the next time the app is opened).
-Row-level security lets only PD's own Google accounts read or write them.
+Row-level security lets only PD's own accounts read or write them.
 Sign in with Google in the app; every change saves a few seconds later, and
 any ratings already in that browser are saved the moment you sign in.
 
