@@ -66,7 +66,7 @@ h2:first-child{margin-top:4px}
 .chip.on{background:rgba(67,209,124,.15);border-color:var(--good);color:var(--good)}
 .chip.wl.on{background:rgba(79,195,247,.15);border-color:var(--accent2);color:var(--accent2)}
 .chip.love.on{background:rgba(255,122,168,.15);border-color:#ff7aa8;color:#ff7aa8}
-.gbtn{display:inline-flex;align-items:center;gap:8px;background:#fff;color:#1f1f1f;font-weight:700;padding:10px 16px;border-radius:10px}
+.gbtn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;background:#fff;color:#1f1f1f;font-weight:700;padding:10px 16px;border-radius:10px}
 .cloudbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
 .chip.x:hover{border-color:var(--bad);color:var(--bad)}
 .btn{display:inline-block;background:var(--accent);color:#fff;font-weight:700;padding:10px 18px;border-radius:10px}
@@ -847,7 +847,7 @@ function tasteNotesHTML(){
 }
 function setupHTML(){
   return '<div class="hero"><h1>Welcome to Marquee 🍿</h1>'+
-  (sbUser?'<p class="note">'+esc(cloudLabel())+'</p>':'<div class="row" style="margin:6px 0 14px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Already use Marquee? Sign in with Google</button></div>')+
+  (sbUser?'<p class="note">'+esc(cloudLabel())+'</p>':'<p class="note" style="margin:6px 0 8px">Already use Marquee?</p><div class="row" style="margin:0 0 14px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Sign in with Google</button>'+APPLE_BTN+'</div>')+
   '<p>Your personal movie shelf: rate what you’ve seen, mark what you own, and get picks chosen for <b>your</b> taste — refreshed every day, including hidden gems you’d otherwise miss.</p></div>'+
   '<div class="panel"><h3>One quick setup step (free, ~2 minutes)</h3>'+
   '<p>Marquee looks up posters, details and recommendations from <b>TMDB</b> (The Movie Database — the open version of IMDb). You need your own free key:</p>'+
@@ -1112,7 +1112,7 @@ function renderSettings(v){
     '<button class="btn ghost" data-act="signout">Sign out</button></div>'+
     (pendingLeft?'<p class="note">'+pendingLeft+' saved titles couldn’t be matched yet. They stay in the database and are tried again next time.</p>':'')
    :'<p>Right now your ratings live only in this browser. Sign in with Google to save them to your own database for good.</p>'+
-    '<div class="row" style="margin-top:10px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Sign in with Google</button></div>')+
+    '<div class="row" style="margin-top:10px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Sign in with Google</button>'+APPLE_BTN+'</div>')+
   '<p class="note" id="syncStat">'+esc(cloudLabel())+'</p></div>'+
 
   '<hr class="sp"><div class="panel"><h3>Backup</h3>'+
@@ -1271,10 +1271,16 @@ function sbInit(){
     render();
   });
 }
-async function signIn(){
+const APPLE_BTN='<button class="gbtn" data-act="signin-apple"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.05 12.54c-.03-2.9 2.37-4.3 2.48-4.37-1.35-1.98-3.45-2.25-4.2-2.28-1.79-.18-3.49 1.05-4.4 1.05-.9 0-2.3-1.03-3.79-1-1.95.03-3.75 1.13-4.75 2.88-2.03 3.52-.52 8.72 1.45 11.57.97 1.4 2.12 2.96 3.62 2.9 1.46-.06 2.01-.94 3.77-.94 1.76 0 2.26.94 3.8.91 1.57-.03 2.56-1.42 3.52-2.82 1.11-1.62 1.57-3.19 1.59-3.27-.03-.02-3.05-1.17-3.09-4.63zM14.15 4.02c.8-.97 1.34-2.32 1.19-3.67-1.15.05-2.55.77-3.38 1.73-.74.86-1.39 2.23-1.22 3.55 1.29.1 2.6-.65 3.41-1.61z"/></svg> Sign in with Apple</button>';
+async function signIn(provider='google'){
   if(!sb){toast('Couldn’t reach your database. Check your connection and try again.');return;}
-  const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}});
-  if(error)toast(error.message);
+  const {data,error}=await sb.auth.signInWithOAuth({provider,options:{redirectTo:location.origin+location.pathname,skipBrowserRedirect:true}});
+  if(error||!data||!data.url){toast(error?error.message:'Sign-in did not start. Try again.');return;}
+  if(provider==='apple'){
+    // Until Apple is switched on in Supabase the link opens a page of code, so ask first.
+    try{const res=await fetch(data.url,{redirect:'manual'});if(res.status>=400){toast('Apple sign-in is not switched on here yet. Use Google.');return;}}catch(e){}
+  }
+  location.assign(data.url);
 }
 async function signOut(){
   if(sb)await sb.auth.signOut();
@@ -1424,7 +1430,7 @@ async function resolvePending(){
 function cloudPanelHTML(){
   if(!sbUser)return '<div class="panel" style="margin-bottom:20px;border-color:var(--good)"><h3>Save your ratings for good</h3>'+
     '<p>Sign in with Google and every rating, loved movie and note is saved to your own database, on every device. If this browser has ratings in it, they are saved the moment you sign in.</p>'+
-    '<div class="row" style="margin-top:10px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Sign in with Google</button></div></div>';
+    '<div class="row" style="margin-top:10px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Sign in with Google</button>'+APPLE_BTN+'</div></div>';
   return '';
 }
 /* ============ conversation bridge ============ */
@@ -1653,6 +1659,7 @@ document.addEventListener('click',async e=>{
   }
   if(act==='briefing'){copyBriefing();return;}
   if(act==='signin'){signIn();return;}
+  if(act==='signin-apple'){signIn('apple');return;}
   if(act==='signout'){signOut();return;}
   if(act==='syncNow'){cloudSync().then(()=>toast(sbUser&&cloudReady?'In sync with your database ✓':'Couldn’t sync just now'));return;}
   if(act==='bulkMatch'){bulkMatch();return;}
