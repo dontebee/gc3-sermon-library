@@ -25,6 +25,7 @@ Usage:
   python mmm_audio.py                      # every MMM in the last DAYS days without audio
   python mmm_audio.py --video kb6oEqmXs1Q  # one video
   python mmm_audio.py --video kb6oEqmXs1Q --out ./mmm_out   # keep files locally
+  python mmm_audio.py --audio-only --video id1,id2,id3       # back catalog: audio stream only
 
 Env vars:
   SUPABASE_URL / SUPABASE_SERVICE_KEY (or the intranet's names, see gc3_env.py)
@@ -32,6 +33,7 @@ Env vars:
   PODCAST_UPLOAD  "1" to upload to Supabase storage; anything else keeps files local
   MMM_DAYS        how far back the default run looks (default 21)
   MMM_VIDEO       "1" to also keep the MMM video (same as --with-video)
+  MMM_AUDIO_ONLY  "1" to pull only the audio stream, no video (same as --audio-only)
 
 Video (--with-video): YouTube's best H.264 video up to 1080p and its AAC audio,
 joined into one MP4 by ffmpeg with no re-encoding (nothing lost). Kept beside
@@ -93,6 +95,9 @@ SAMPLE_RATE = "44100"
 COOKIES = os.environ.get("YT_COOKIES")
 UPLOAD = os.environ.get("PODCAST_UPLOAD") == "1"
 WITH_VIDEO = os.environ.get("MMM_VIDEO") == "1"
+# Back catalog (PD, Dec 28 2026): pull only YouTube's audio stream into the shared
+# folder, no full video, so dozens of older MMMs fit on the PC. --audio-only.
+AUDIO_ONLY = os.environ.get("MMM_AUDIO_ONLY") == "1"
 # H.264 up to 1080p with its AAC track, joined into MP4 without re-encoding.
 # Falls back to the best single MP4, then to whatever ffmpeg can join.
 VIDEO_FORMAT = ("bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/"
@@ -154,6 +159,63 @@ def download_original(video_id, workdir):
             print("  yt-dlp:", ln)
         return None
     return hits[0]
+
+
+def shared_audio_only(row):
+    """The MMM's audio in the shared folder, pulled as YouTube's audio stream only
+    (no video) when nothing for it is on this PC yet. Registers the podcast job, so
+    tidy() keeps it until the cut is made. Stops at a bot check."""
+    vid = row["youtube_video_id"]
+    have = gc3_videos.audio_source(vid)
+    if have:
+        print(f"  using the copy already on this PC: {have}")
+    else:
+        with tempfile.TemporaryDirectory() as dl:
+            cmd = ["yt-dlp", "--no-playlist", "--retries", "3", "-f", "bestaudio",
+                   "-o", os.path.join(dl, "original.%(ext)s"), f"https://www.youtube.com/watch?v={vid}"]
+            if COOKIES:
+                cmd[1:1] = ["--cookies", COOKIES]
+            print(f"  downloading the audio only of {vid} from YouTube")
+            res = run(cmd)
+            err = (res.stderr or "").lower()
+            if any(m in err for m in gc3_videos.BOT_MARKERS):
+                raise gc3_videos.BotCheck((res.stderr or "").strip().splitlines()[-1])
+            hits = [h for h in glob.glob(os.path.join(dl, "original.*")) if not h.endswith(".part")]
+            if not hits:
+                for ln in (res.stderr or "").strip().splitlines()[-4:]:
+                    print("  yt-dlp:", ln)
+                return None
+            gc3_videos.adopt(vid, audio_path=hits[0], title=row.get("title"), date=row.get("preached_date"),
+                             needs=("podcast",), by="mmm_audio")
+    gc3_videos.need(vid, "podcast", title=row.get("title"), date=row.get("preached_date"))
+    return gc3_videos.audio_source(vid)
+
+
+def youtube_row(video_id):
+    """Title and date from YouTube for an MMM the library doesn't hold yet
+    (most 2025 and early 2026 MMMs). The date is the stream's day in Central time
+    (UTC minus 6 hours is the same day for a morning stream). Stops at a bot check."""
+    cmd = ["yt-dlp", "--no-playlist", "--skip-download", "-j", f"https://www.youtube.com/watch?v={video_id}"]
+    if COOKIES:
+        cmd[1:1] = ["--cookies", COOKIES]
+    res = run(cmd)
+    err = (res.stderr or "").lower()
+    if any(m in err for m in gc3_videos.BOT_MARKERS):
+        raise gc3_videos.BotCheck((res.stderr or "").strip().splitlines()[-1])
+    try:
+        info = json.loads(res.stdout or "{}")
+    except ValueError:
+        info = {}
+    day = None
+    ts = info.get("release_timestamp") or info.get("timestamp")
+    if ts:
+        day = (datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc)
+               - datetime.timedelta(hours=6)).date().isoformat()
+    elif info.get("upload_date"):
+        u = info["upload_date"]
+        day = f"{u[:4]}-{u[4:6]}-{u[6:8]}"
+    return {"youtube_video_id": video_id, "title": info.get("title") or "Monday Morning Manna",
+            "preached_date": day, "series": None, "id": None}
 
 
 def download_video(video_id, workdir):
@@ -549,8 +611,11 @@ def process(row, sb, outdir):
         # One full download per video, in the folder the clip maker reads too
         # (PD, Dec 16 2026). Reused if it is already on this PC.
         try:
-            full = gc3_videos.fetch(vid, title=row.get("title"), date=row.get("preached_date"),
-                                    needs=("podcast",), by="mmm_audio", cookies=COOKIES)
+            if AUDIO_ONLY:
+                full = shared_audio_only(row)
+            else:
+                full = gc3_videos.fetch(vid, title=row.get("title"), date=row.get("preached_date"),
+                                        needs=("podcast",), by="mmm_audio", cookies=COOKIES)
         except gc3_videos.BotCheck as e:
             print("  STOPPED: YouTube asked for a sign-in or bot check; not working around it.")
             print("  yt-dlp:", e)
@@ -669,14 +734,20 @@ def queue_segments(sb, video_id, stem, local_mp3):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--video", help="one YouTube video id")
+    ap.add_argument("--video", help="one YouTube video id, or several joined by commas")
+    ap.add_argument("--audio-only", action="store_true",
+                    help="pull only YouTube's audio stream into the shared folder (back catalog)")
     ap.add_argument("--out", help="folder to keep the files in (for testing)")
     ap.add_argument("--with-video", action="store_true", help="also keep the MMM video as MP4")
     ap.add_argument("--limit", type=int, help="only the newest N MMMs that still need work")
     ap.add_argument("--date", help="only the MMM preached on this day (YYYY-MM-DD)")
     args = ap.parse_args()
-    global WITH_VIDEO
+    global WITH_VIDEO, AUDIO_ONLY
     WITH_VIDEO = WITH_VIDEO or args.with_video
+    AUDIO_ONLY = AUDIO_ONLY or args.audio_only
+    if AUDIO_ONLY and WITH_VIDEO:
+        print("--audio-only and --with-video don't go together; the video is left out.")
+        WITH_VIDEO = False
 
     need("yt-dlp"); need("ffmpeg"); need("ffprobe")
 
@@ -690,11 +761,20 @@ def main():
 
     if args.video:
         rows = []
-        if sb:
-            rows = (sb.table("sermons").select("id,youtube_video_id,title,series,preached_date")
-                    .eq("youtube_video_id", args.video).limit(1).execute().data)
-        if not rows:
-            rows = [{"youtube_video_id": args.video, "title": "(not in the library)", "preached_date": None}]
+        for one in [v.strip() for v in args.video.split(",") if v.strip()]:
+            hit = []
+            if sb:
+                hit = (sb.table("sermons").select("id,youtube_video_id,title,series,preached_date")
+                       .eq("youtube_video_id", one).limit(1).execute().data)
+            if not hit:
+                try:
+                    hit = [youtube_row(one)]
+                except gc3_videos.BotCheck as e:
+                    print("STOPPED: YouTube asked for a sign-in or bot check; not working around it.")
+                    print("  yt-dlp:", e)
+                    raise SystemExit(2)
+                print(f"  {one}: not in the library; YouTube says {hit[0]['preached_date']} {hit[0]['title']}")
+            rows += hit
     elif not sb:
         print("No Supabase credentials: finding the MMMs from the channel's live-stream list.")
         rows = mmm_from_channel(DAYS)
