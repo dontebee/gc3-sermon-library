@@ -847,7 +847,7 @@ function tasteNotesHTML(){
 }
 function setupHTML(){
   return '<div class="hero"><h1>Welcome to Marquee 🍿</h1>'+
-  (sbUser?'<p class="note">'+esc(cloudLabel())+'</p>':'<div class="row" style="margin:6px 0 14px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Already use Marquee? Sign in with Google</button></div>')+
+  (sbUser?'<p class="note">Signed in as '+esc(sbUser.email||'')+'. Your shelf is saved in your database. It appears as soon as you paste your movie-database key below, once, on any device.</p>':'<div class="row" style="margin:6px 0 14px"><button class="gbtn" data-act="signin"><b style="color:#4285f4">G</b> Already use Marquee? Sign in with Google</button></div>')+
   '<p>Your personal movie shelf: rate what you’ve seen, mark what you own, and get picks chosen for <b>your</b> taste — refreshed every day, including hidden gems you’d otherwise miss.</p></div>'+
   '<div class="panel"><h3>One quick setup step (free, ~2 minutes)</h3>'+
   '<p>Marquee looks up posters, details and recommendations from <b>TMDB</b> (The Movie Database — the open version of IMDb). You need your own free key:</p>'+
@@ -1258,6 +1258,7 @@ function bulkAdd(){
 // only his own Google accounts can read or write. The browser copy is just a cache.
 const SB_URL='https://eibrykdamgyoylnqknao.supabase.co';
 const SB_KEY='sb_publishable_nbdBW4joMJcL9TqYG2EKyg_L7qDSKI1';   // publishable: safe in a page; the tables check who is signed in
+let cloudKey='';
 let sb=null,sbUser=null,cloudReady=false,syncTimer=null,syncing=false,lastSync='',lastMetaJson='',pendingLeft=0;
 const dirtyIds=new Set();
 function sbInit(){
@@ -1290,8 +1291,12 @@ function rowOf(r){
 }
 function metaRows(){
   const st=state.settings,now=Date.now();
-  return [{key:'settings',value:{apiKey:st.apiKey||'',region:st.region,langPref:st.langPref,eraPref:st.eraPref,ownedSignal:st.ownedSignal,avoidPeople:st.avoidPeople||[]},updated_at:now},
+  // the TMDB key lives in its own row and is only ever written when this browser has one,
+  // so a browser without a key can never blank out the key another device saved
+  const rows=[{key:'settings',value:{region:st.region,langPref:st.langPref,eraPref:st.eraPref,ownedSignal:st.ownedSignal,avoidPeople:st.avoidPeople||[]},updated_at:now},
           {key:'skips',value:state.skips||{},updated_at:now}];
+  if((st.apiKey||'').trim()&&st.apiKey!==cloudKey)rows.push({key:'tmdb',value:{apiKey:st.apiKey.trim()},updated_at:now});
+  return rows;
 }
 function syncSoon(){
   if(!sbUser||!cloudReady)return;
@@ -1319,6 +1324,7 @@ async function pushCloud(quiet){
       const {error}=await sb.from('marquee_meta').upsert(mrows,{onConflict:'key'});
       if(error)throw error;
       lastMetaJson=mj;
+      cloudKey=(state.settings.apiKey||'').trim()||cloudKey;
     }
     state.cloudMark=newMark;
     try{localStorage.setItem(LS_KEY,JSON.stringify(state));}catch(e){}
@@ -1359,6 +1365,7 @@ async function cloudSync(){
       if(m.key==='settings'){for(const k in v)if(v[k]!=null&&v[k]!==''&&(state.settings[k]==null||state.settings[k]===''||(Array.isArray(state.settings[k])&&!state.settings[k].length)))state.settings[k]=v[k];}
       else if(m.key==='skips'){for(const id in v)if(!state.skips[id]||v[id]>state.skips[id])state.skips[id]=v[id];}
       else if(m.key==='taste_notes'){state.tasteNotes=v;}
+      else if(m.key==='tmdb'&&v.apiKey){cloudKey=v.apiKey;if(!(state.settings.apiKey||'').trim())state.settings.apiKey=v.apiKey;}
     }
     cloudReady=true;
     lastMetaJson='';
@@ -1535,13 +1542,22 @@ function importBackup(e){
     try{
       const d=JSON.parse(rd.result);
       if(!d.movies)throw 0;
-      state.movies=d.movies;
-      state.skips=d.skips||{};
-      state.scale10=!!d.scale10;
-      migrateScale();
-      if(d.settings&&d.settings.region)state.settings.region=d.settings.region;
+      // Merge, never replace: a backup from an older Marquee (or another device) adds to
+      // the shelf, keeps whichever copy of a film is newer, and goes up to the database.
+      let added=0;
+      for(const [id,m] of Object.entries(d.movies)){
+        if(!m)continue;
+        const r=Object.assign({stores:[],genres:[]},m,{id:Number(m.id||id)});
+        if(!d.scale10&&r.rating!=null)r.rating=Math.min(10,r.rating*2);   // old backups scored out of 5
+        const l=state.movies[r.id];
+        if(!l||(r.updatedAt||0)>(l.updatedAt||0)){state.movies[r.id]=r;added++;}
+        dirtyIds.add(r.id);
+      }
+      for(const id in (d.skips||{}))if(!state.skips[id]||d.skips[id]>state.skips[id])state.skips[id]=d.skips[id];
+      if(d.settings&&d.settings.region&&!state.settings.region)state.settings.region=d.settings.region;
       save();
-      toast('Backup restored — '+Object.keys(state.movies).length+' movies');
+      if(sbUser&&cloudReady)pushCloud(false);
+      toast('Backup restored: '+added+' movies added or updated'+(sbUser?' and saved to your database':' (sign in to save them for good)'));
       render();
     }catch(err){toast('That file doesn’t look like a Marquee backup');}
   };
@@ -1615,6 +1631,8 @@ async function saveKeyFlow(){
     save();
     toast('You’re in! 🎬');
     setTab('tonight');
+    // titles waiting in the database need the key to be matched: do it now, not on the next visit
+    if(sbUser&&cloudReady)resolvePending().then(()=>{render();if(needsStudy())studyRatings();});
   }catch(e){
     state.settings.apiKey=prev;
     toast(e.message);
