@@ -13,7 +13,7 @@ per film: rating, loved, owned, note, full app record), `marquee_meta`
 (titles waiting to be matched to a TMDB id the next time the app is opened),
 plus `marquee_owned` (movies and shows he owns on YouTube and Apple; movies are
 marked owned on the shelf and removed from the table, shows stay there).
-Row-level security lets only PD's own Google accounts read or write them.
+Row-level security lets only PD's own accounts read or write them.
 Sign in with Google in the app; every change saves a few seconds later, and
 any ratings already in that browser are saved the moment you sign in.
 
