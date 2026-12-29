@@ -920,7 +920,7 @@ async function getNewReleases(exclude){
     for(const m of shortlist){
       const ds=deepScore(m.id,tv);
       sc.set(m.id,cheap(m)+(ds?2.2*ds.score:0));
-      if(ds&&ds.top.length)m._why={feats:ds.top};
+      if(ds&&ds.top.length)m._why=Object.assign({},m._why&&!m._why.genre?m._why:{},{feats:ds.top});
     }
     shortlist.sort((a,b)=>sc.get(b.id)-sc.get(a.id));
   }
@@ -1158,9 +1158,10 @@ function whyLine(top){
   if(y.src){
     const r=Object.values(state.movies).find(x=>x.title===y.src);
     const how=r&&r.rating!=null?'you gave '+y.src+' a '+r.rating:(r&&r.loved?'you love '+y.src:'you rated '+y.src+' highly');
-    return 'Picked because '+how+(y.feats&&y.feats.length?'. It shares '+y.feats.slice(0,2).join(' and ')+'.':'.');
+    return 'Picked because '+how+(y.feats&&y.feats.length?'. It has '+y.feats.slice(0,2).join(' and ')+' in common with it.':'.');
   }
-  return 'Picked for what you rate highest.';
+  if(y.feats&&y.feats.length)return y.feats.slice(0,2).join(' and ')+(y.feats.length>1?' run':' runs')+' through the movies you score highest.';
+  return 'Picked for what you score highest.';
 }
 function topCardHTML(top,d){
   const r=top.owned?top.rec:null, m=top.m||{};
