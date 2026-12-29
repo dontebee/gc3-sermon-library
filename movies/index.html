@@ -328,9 +328,10 @@ function load(){
     }
   }catch(e){}
   migrateScale();
-  // PD, Dec 29 2026: "I don't want to read my movies, I want to watch them." Subtitled or
-  // dubbed films stay out of the picks (his own scores and loves stay on his lists).
-  if(!state.settings.langSet2612){state.settings.langPref='never';state.settings.langSet2612=true;}
+  // PD, Dec 29 2026: "I don't want to read my movies, I want to watch them" and "Nothing is
+  // ever, always, or never... It's just not my preference." Subtitled or dubbed films rank
+  // lower and only an outstanding one that fits him comes up now and then; never blocked.
+  if(!state.settings.langSet2612b){state.settings.langPref='rarely';state.settings.langSet2612b=true;}
   // PD, Dec 29 2026: he has seen Heat. It counts as seen, with no score.
   if(!state.settings.seenSeed2612){
     for(const m of Object.values(state.movies))if(m.title==='Heat'&&m.year==='1995'&&!m.seen){m.seen=true;m.updatedAt=Date.now();}
@@ -538,7 +539,7 @@ function isChristmas(m){
   const f=state.facts[m.id];
   return !!(f&&(f.k||[]).some(k=>CHRISTMAS_KW.test(String(state.names['k'+k]||''))));
 }
-const seasonPenalty=m=>(isChristmas(m)&&!inWindow(SEASON.christmas))?99:0;
+const seasonPenalty=m=>(isChristmas(m)&&!inWindow(SEASON.christmas))?2.5:0;
 // Horror is its own type (genre 27), apart from Thriller (53). A film tagged both is
 // treated as horror, because that is how it will feel to watch. Low, not banned:
 // a horror pick has to be clearly better than the rest, unless his own ratings and
@@ -558,8 +559,11 @@ const penalty=m=>langPenalty(m)+eraPenalty(m)+avoidPenalty(m)+seasonPenalty(m)+h
 const THIS_YEAR=new Date().getFullYear();
 function qualityOk(m){
   const lg=m.original_language||m.l;
-  if(langPref()==='never'&&lg&&lg!=='en')return false;
   const v=m.vote_average||0, n=m.vote_count||0;
+  if(lg&&lg!=='en'){
+    if(langPref()==='never')return false;
+    if(langPref()==='rarely'&&!(v>=7.5&&n>=1500))return false;   // only the outstanding ones
+  }
   const y=+((m.release_date||'').slice(0,4))||0;
   if(!y)return n>=400&&v>=6.2;
   if(y>=THIS_YEAR-1)return n>=60&&v>=6.2;    // recent: reachable, but must not be dire
@@ -1107,9 +1111,11 @@ async function renderTonight(v){
       try{picks=await getPicks();}catch(e){}
       const ownNight=Math.floor(Date.now()/DAY)%4===0;
       const ownTop=collection.find(m=>!m.seen);
-      const top=(ownNight&&ownTop)?{rec:ownTop,owned:true}:(picks[0]?{m:picks[0]}:(ownTop?{rec:ownTop,owned:true}:null));
+      const en=m=>{const l=m.original_language||m.l;return !l||l==='en';};
+      const firstEn=picks.find(en);
+      const top=(ownNight&&ownTop)?{rec:ownTop,owned:true}:(firstEn?{m:firstEn}:(ownTop?{rec:ownTop,owned:true}:null));
       if(top)fillTopCard(top);else{const el=$('#secHero');if(el)el.innerHTML='';}
-      const rest=picks.filter(m=>!top||!top.m||m.id!==top.m.id);
+      let subs=0;const rest=picks.filter(m=>(!top||!top.m||m.id!==top.m.id)&&(en(m)||subs++<1));
       await fill('#secPicks',async()=>rest,clear,'Rate a few more movies 8 to 10 and picks will show up here.');
       await fill('#secGems',()=>getGems(chosen),clear,'Rate a few more movies to unlock hidden gems.');
       await fill('#secNew',()=>getNewReleases(chosen),clear,'Nothing new matches right now. Check back tomorrow.');
@@ -1325,7 +1331,7 @@ function renderTaste(v){
     (rated.length<3&&all.filter(m=>m.owned).length<10?'<div class="empty">Rate at least 3 movies (or load your collection) and your profile appears here.</div>':
     '<div class="panel"><h3>What you love</h3>'+(pos.length?pos.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,maxW,false)).join(''):'<p>Rate more movies 8–10.</p>')+
     (neg.length?'<h3 style="margin-top:16px">Not really your thing</h3>'+neg.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,minW,true)).join(''):'')+
-    '<p class="sub" style="margin-top:12px">Horror and thrillers are kept apart. Christmas movies are only suggested '+SEASON.christmas.from.replace('-','/')+' to '+SEASON.christmas.to.replace('-','/')+', and horror comes up rarely unless you rate it well.</p>'+
+    '<p class="sub" style="margin-top:12px">Horror and thrillers are kept apart. Christmas movies come up mostly in the holiday season, and horror comes up less unless you rate it well.</p>'+
     (decs.length?'<h3 style="margin-top:16px">Your favorite eras</h3><div class="row" style="align-items:flex-end;gap:16px;margin-top:8px">'+decs.slice(0,4).map(([d,n],i)=>'<span class="disp" style="font-size:'+[64,44,38,30][i]+'px;color:'+['#F0B952','#D8D2C7','#B4AEA4','#7E796F'][i]+'">'+decadeHTML(d)+'</span>').join('')+'</div>':'')+
     '</div>'+
     deepProfileHTML()+
@@ -1348,8 +1354,8 @@ function renderSettings(v){
   '<div class="storeopts"><label><input type="checkbox" data-act="ownedSignal"'+(state.settings.ownedSignal!==false?' checked':'')+'> Let my collection nudge the picks</label></div>'+
   '<div class="row" style="margin-top:12px"><label class="note" for="langSel">Foreign-language films:</label>'+
   '<select id="langSel" data-act="langPref" style="width:auto">'+
-    '<option value="never"'+(langPref()==='never'?' selected':'')+'>Never \u2014 no subtitles</option>'+
-    '<option value="rarely"'+(langPref()==='rarely'?' selected':'')+'>Rarely \u2014 only if outstanding</option>'+
+    '<option value="never"'+(langPref()==='never'?' selected':'')+'>Leave them out</option>'+
+    '<option value="rarely"'+(langPref()==='rarely'?' selected':'')+'>Now and then, if it really fits me</option>'+
     '<option value="sometimes"'+(langPref()==='sometimes'?' selected':'')+'>Sometimes</option>'+
     '<option value="freely"'+(langPref()==='freely'?' selected':'')+'>No preference</option>'+
   '</select></div>'+
