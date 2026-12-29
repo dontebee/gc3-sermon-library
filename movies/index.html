@@ -1394,7 +1394,7 @@ let pendingRunning=false;
 async function resolvePending(){
   if(pendingRunning||!sbUser||!state.settings.apiKey)return;
   const {data,error}=await sb.from('marquee_pending').select('*').order('id');
-  if(error||!data||!data.length){pendingLeft=0;state.ratingsDone=true;return;}
+  if(error||!data||!data.length){pendingLeft=0;state.ratingsDone=true;await resolveOwned();return;}
   pendingRunning=true;
   const done=[];
   let i=0;
@@ -1427,6 +1427,44 @@ async function resolvePending(){
   pendingRunning=false;
   save();
   if(done.length)toast(done.length+' saved titles are on your shelf ♥');
+  await resolveOwned();
+}
+// Movies he owns (YouTube and Apple lists, Dec 29) wait in marquee_owned until a
+// key is set. Owning is not a rating: this only marks them owned and adds the store.
+// TV shows stay in the table, because Marquee only shelves movies for now.
+let ownedRunning=false;
+async function resolveOwned(){
+  if(ownedRunning||!sbUser||!state.settings.apiKey)return;
+  const {data,error}=await sb.from('marquee_owned').select('*').eq('kind','movie').order('id');
+  if(error||!data||!data.length)return;
+  ownedRunning=true;
+  const done=[];
+  let i=0,added=0;
+  for(const p of data){
+    i++;
+    setSyncStat('Adding the movies you own… '+i+' / '+data.length);
+    const hit=await matchTitle(p.title,p.year||'');
+    if(hit){
+      remember(hit);
+      const r=record(hit.id);
+      if(r){
+        if(!r.owned){r.owned=true;added++;}
+        if(!r.stores)r.stores=[];
+        if(p.store&&!r.stores.includes(p.store))r.stores.push(p.store);
+        r.updatedAt=Date.now();
+        done.push(p.id);
+      }
+    }
+    await sleep(110);
+  }
+  save();
+  const ok=await pushCloud(true);
+  if(ok&&done.length){
+    for(let k=0;k<done.length;k+=100)await sb.from('marquee_owned').delete().in('id',done.slice(k,k+100));
+  }
+  ownedRunning=false;
+  save();
+  if(added)toast(added+' movies you own are on your shelf 📀');
 }
 function cloudPanelHTML(){
   if(!sbUser)return '<div class="panel" style="margin-bottom:20px;border-color:var(--good)"><h3>Save your ratings for good</h3>'+
