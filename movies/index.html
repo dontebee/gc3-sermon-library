@@ -333,6 +333,48 @@ const FACT_TTL=45*DAY, FACT_CAP=2400;
 // carries less weight and a milder value - but it is not nothing, and it should teach
 // the model the same things a rating does: themes, film-makers, craft.
 const OWN_W=0.35, OWN_VALUE=0.3, OWN_LOVED_BONUS=0.3, OWN_RATED_W=1.25;
+// Your own "why" note is read too. Plain words in it map onto the same quick
+// reactions the buttons give ("the dialogue was sharp" counts like "great story"),
+// and a name in it that belongs to that movie (a director, an actor, a theme)
+// counts a little extra for that one thing. "not" or "no" just before a word
+// skips it, so "not slow at all" is never read as "dragged".
+const NOTE_NAME_FX=1;
+const NOTE_WORDS=[
+  ['great story',/\b(story|stories|plot|script|writing|written|dialogue|dialog|screenplay)\b/],
+  ['smart',/\b(smart|clever|intelligent|brilliant|layered|thought[- ]provoking)\b/],
+  ['tight pacing',/\b(tense|tension|intense|gripping|edge of (my|your) seat|kept me)\b/],
+  ['dragged',/\b(slow|dragged|drags|boring|too long|long-winded)\b/],
+  ['gorgeous',/\b(beautiful|gorgeous|stunning|shot|visuals?|cinematography|looks amazing)\b/],
+  ['stellar cast',/\b(acting|performances?|cast|acted)\b/],
+  ['moved me',/\b(moved|moving|cried|tears|emotional|heart)\b/],
+  ['predictable',/\b(predictable|clich(e|é)d?|campy|cheesy|corny|formulaic)\b/],
+  ['too cruel',/\b(too (violent|cruel|dark|gory)|disturbing)\b/],
+  ['rewatchable',/\b(rewatch|watch (it )?again|over and over)\b/],
+];
+const NOTE_BAD=/\b(bad|weak|hated|terrible|awful|disappointing|ruined|lame)\b/;
+const noteCache=new Map();
+function noteRead(m){
+  const raw=((m&&m.note)||'').trim();
+  if(!raw)return null;
+  const key=m.id+'|'+raw;
+  if(noteCache.has(key))return noteCache.get(key);
+  const t=raw.toLowerCase();
+  const negated=re=>{const x=t.match(re);if(!x)return true;const before=t.slice(Math.max(0,x.index-12),x.index);return /\b(not|no|never|wasn't|isn't|didn't)\b[^.,!?]*$/.test(before);};
+  const tags=[];
+  for(const [tag,re] of NOTE_WORDS)if(re.test(t)&&!negated(re))tags.push(tag);
+  if(/\bending\b/.test(t))tags.push(NOTE_BAD.test(t)?'weak ending':'killer ending');
+  const names=new Set();
+  const f=state.facts[m.id];
+  if(f)for(const k of featuresOf(f)){
+    const nm=(state.names[k]||'').toLowerCase();
+    if(nm.length<4)continue;
+    const last=nm.split(' ').pop();
+    if(t.includes(nm)||(k[0]!=='k'&&last.length>=4&&new RegExp('\\b'+last.replace(/[^a-z0-9]/g,'')+'\\b').test(t)))names.add(k);
+  }
+  const out={tags:[...new Set(tags)],names:names};
+  noteCache.set(key,out);
+  return out;
+}
 // "I loved it" without a number: weaker than a score, much stronger than owning it.
 const LOVED_W=0.8, LOVED_VALUE=2;
 // "terrible", "not my thing": a dislike in his own words, without a number. Counts against.
@@ -536,10 +578,13 @@ function tasteVector(){
     for(const f of featuresOf(state.facts[m.id])){
       const ch=CHAN[f[0]]||'all';
       let c=(d.rated&&m.sub&&ch!=='all'&&m.sub[ch]!=null)?m.sub[ch]-centre:base;
-      if(d.rated)for(const t of m.tags||[]){
+      const nr=(d.rated||d.loved)?noteRead(m):null;
+      const tagsHere=[...new Set((d.rated?(m.tags||[]):[]).concat(nr?nr.tags:[]))];
+      for(const t of tagsHere){
         const fx=TAGFX[t];
         if(fx)c+=(fx[ch]||0)+(fx.all||0);
       }
+      if(nr&&nr.names.has(f))c+=c>=0?NOTE_NAME_FX:-NOTE_NAME_FX;
       c+=bonus;
       sum[f]=(sum[f]||0)+d.wt*c;
       wsum[f]=(wsum[f]||0)+d.wt;
@@ -1672,6 +1717,9 @@ function renderModal(){
     '<div class="msec"><h4>Quick reactions</h4>'+tagsHTML(d.id,r&&r.tags)+'</div>'+
     '<div class="msec"><h4>What did you think? <span style="text-transform:none;letter-spacing:0">(optional — I use this to understand your taste)</span></h4>'+
     '<textarea id="noteBox" rows="3" placeholder="e.g. loved the tension, hated the ending…">'+esc(r?r.note:'')+'</textarea>'+
+    (function(){const nr=r?noteRead(r):null;if(!nr||(!nr.tags.length&&!nr.names.size))return '';
+      const bits=nr.tags.concat([...nr.names].map(k=>state.names[k]).filter(Boolean));
+      return '<div class="note" style="margin-top:6px">Marquee reads this as: '+esc(bits.join(', '))+'</div>';})()+
     '<div class="row" style="margin-top:8px"><button class="btn small" data-act="saveNote" data-id="'+d.id+'">Save note</button></div></div>'+
     provRow('Stream it now',d.providers&&d.providers.flatrate)+
     provRow('Rent',d.providers&&d.providers.rent)+
