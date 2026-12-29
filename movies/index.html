@@ -369,7 +369,33 @@ const avoidPenalty=m=>{
   const ids=[].concat((f.c||[]).map(i=>'c'+i),(f.d||[]).map(i=>'d'+i));
   return ids.some(k=>list.includes(String(state.names[k]||'').toLowerCase()))?99:0;
 };
-const penalty=m=>langPenalty(m)+eraPenalty(m)+avoidPenalty(m);
+// Movie types (PD, Dec 29 2026: "I'm probably not going to watch a Christmas movie in July";
+// "I'm not even a big horror guy... there's a difference between like horror and thriller").
+// Christmas movies are only SUGGESTED in season; search and the shelf still show them.
+// The window is Claude's pick, not PD's: change from/to here (month-day).
+const SEASON={christmas:{label:'Christmas',from:'11-15',to:'12-31'}};
+const CHRISTMAS_TITLE=/\b(christmas|xmas|grinch|santa claus|santa clause|nutcracker|noel)\b/i;
+const CHRISTMAS_KW=/christmas|santa claus|holiday season/i;
+const inWindow=(w,d=new Date())=>{const md=String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');return w.from<=w.to?(md>=w.from&&md<=w.to):(md>=w.from||md<=w.to);};
+function isChristmas(m){
+  const t=m.title||'';
+  if(CHRISTMAS_TITLE.test(t)||/^elf$/i.test(t))return true;
+  const f=state.facts[m.id];
+  return !!(f&&(f.k||[]).some(k=>CHRISTMAS_KW.test(String(state.names['k'+k]||''))));
+}
+const seasonPenalty=m=>(isChristmas(m)&&!inWindow(SEASON.christmas))?99:0;
+// Horror is its own type (genre 27), apart from Thriller (53). A film tagged both is
+// treated as horror, because that is how it will feel to watch. Low, not banned:
+// a horror pick has to be clearly better than the rest, unless his own ratings and
+// collection show he likes horror after all.
+const HORROR_PEN=0.6;
+let horrorFitCache={n:-1,v:0};
+// horror only escapes the penalty once it is a real favorite: at least a fifth as strong
+// as his top type. Owning a few horror films alone does not get it there.
+const horrorFit=()=>{const n=Object.keys(state.movies).length;if(horrorFitCache.n!==n){const w=genreWeights();horrorFitCache={n,v:(w[27]||0)/maxWeight(w)};}return horrorFitCache.v;};
+const isHorror=m=>(m.genre_ids||m.genres||((state.facts[m.id]||{}).g)||[]).map(Number).includes(27);
+const horrorPenalty=m=>(isHorror(m)&&horrorFit()<0.2)?HORROR_PEN:0;
+const penalty=m=>langPenalty(m)+eraPenalty(m)+avoidPenalty(m)+seasonPenalty(m)+horrorPenalty(m);
 // "Lesser known" must not mean "nobody watched it because it is bad". A film with 200
 // votes and an 8.0 average is usually noise, not a discovery. New releases get a lower
 // bar because votes take months to accumulate - that is how something like Tuner gets
@@ -1051,6 +1077,7 @@ function renderTaste(v){
     (rated.length<3&&all.filter(m=>m.owned).length<10?'<div class="empty">Rate at least 3 movies (or load your collection) and your profile appears here.</div>':
     '<div class="panel"><h3>What you love</h3>'+(pos.length?pos.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,maxW,false)).join(''):'<p>Rate more movies 8–10.</p>')+
     (neg.length?'<h3 style="margin-top:16px">Not really your thing</h3>'+neg.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,minW,true)).join(''):'')+
+    '<p class="sub" style="margin-top:12px">Horror and thrillers are kept apart. Christmas movies are only suggested '+SEASON.christmas.from.replace('-','/')+' to '+SEASON.christmas.to.replace('-','/')+', and horror comes up rarely unless you rate it well.</p>'+
     (decs.length?'<h3 style="margin-top:16px">Your favorite eras</h3>'+decs.map(([d,n])=>bar(d,n,decs[0][1],false)).join(''):'')+
     '</div>'+
     deepProfileHTML()+
