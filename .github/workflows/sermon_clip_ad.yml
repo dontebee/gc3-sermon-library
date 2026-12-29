@@ -5,6 +5,10 @@ name: Sermon clip for the ad
 # for the Hub to upload and put into the ad. It sends nothing to anyone and
 # never touches an ad account.
 #
+# The same pick also names up to four more Sunday moments; with
+# app_config sermon_clip_moments = 'on' they are cut as vertical reels and
+# filed in sermon_moments for the Hub's content page. Nothing is posted.
+#
 # Does nothing until app_config sermon_clip_ad = 'on' (exactly). With the
 # switch off, missing, or the database unreachable, it logs one line and
 # exits before any download.
