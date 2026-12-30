@@ -231,6 +231,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--gold)}
 .msec h4{color:var(--gold);font-size:11px;letter-spacing:2px}
 .prov{border-radius:10px;background:rgba(255,255,255,.06)}
 #toast{background:rgba(22,20,26,.9);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+#trailer{position:fixed;inset:0;z-index:200;background:rgba(8,6,12,.86);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:16px}
+#trailer .tbox{width:min(960px,100%);position:relative}
+#trailer .tframe{position:relative;width:100%;aspect-ratio:16/9;border-radius:18px;overflow:hidden;background:#000;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+#trailer iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#trailer .tclose{position:absolute;top:-48px;right:0;width:40px;height:40px;border-radius:999px;background:rgba(255,255,255,.12);color:#fff;font-size:18px}
+#trailer .tcap{margin-top:12px;text-align:center;color:var(--dim);font-size:14px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 </head>
@@ -415,18 +421,40 @@ function pruneCache(){
 }
 async function details(id){
   const ck='det:'+id, c=state.cache[ck];
-  if(c&&Date.now()-c.t<7*DAY&&c.d.backdrop_path!==undefined)return c.d;
-  const d=await api('/movie/'+id,{append_to_response:'watch/providers,credits'});
+  if(c&&Date.now()-c.t<7*DAY&&c.d.backdrop_path!==undefined&&c.d.trailer!==undefined)return c.d;
+  const d=await api('/movie/'+id,{append_to_response:'watch/providers,credits,videos'});
   const all=(d['watch/providers']&&d['watch/providers'].results)||{};
   const p=all[state.settings.region||'US']||all.US||null;
   const sd={id:d.id,title:d.title,tagline:d.tagline,overview:d.overview,runtime:d.runtime,
     release_date:d.release_date,vote_average:d.vote_average,vote_count:d.vote_count,
     poster_path:d.poster_path,backdrop_path:d.backdrop_path||null,genre_ids:(d.genres||[]).map(g=>g.id),
     director:((d.credits&&d.credits.crew)||[]).filter(x=>x.job==='Director').map(x=>x.name).slice(0,1).join(''),
-    providers:p?{link:p.link,flatrate:pv(p.flatrate),rent:pv(p.rent),buy:pv(p.buy)}:null};
+    providers:p?{link:p.link,flatrate:pv(p.flatrate),rent:pv(p.rent),buy:pv(p.buy)}:null,
+    trailer:pickTrailer(d.videos&&d.videos.results)};
   state.cache[ck]={t:Date.now(),d:sd};saveSoon();
   return sd;
 }
+// The movie's own trailer from the movie database: an official English YouTube trailer
+// first, then any English trailer, then an English teaser. None found means no button.
+function pickTrailer(list){
+  const yt=(list||[]).filter(v=>v.site==='YouTube'&&/^[A-Za-z0-9_-]{6,20}$/.test(v.key||''));
+  const en=v=>!v.iso_639_1||v.iso_639_1==='en';
+  const pick=yt.find(v=>v.type==='Trailer'&&v.official&&en(v))||yt.find(v=>v.type==='Trailer'&&en(v))||yt.find(v=>v.type==='Teaser'&&en(v));
+  return pick?pick.key:null;
+}
+function openTrailer(key,title){
+  if(!/^[A-Za-z0-9_-]{6,20}$/.test(key||''))return;
+  closeTrailer();
+  const el=document.createElement('div');
+  el.id='trailer';el.setAttribute('role','dialog');el.setAttribute('aria-label','Trailer for '+(title||'this movie'));
+  el.innerHTML='<div class="tbox"><button class="tclose" data-act="closeTrailer" aria-label="Close trailer">\u2715</button>'+
+    '<div class="tframe"><iframe src="https://www.youtube-nocookie.com/embed/'+key+'?autoplay=1&playsinline=1&rel=0&modestbranding=1" title="Trailer for '+esc(title||'')+'" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>'+
+    '<div class="tcap">'+esc(title||'')+' \u00b7 Trailer \u00b7 <a href="https://www.youtube.com/watch?v='+key+'" target="_blank" rel="noopener" style="color:var(--gold)">Won\u2019t play? Open in YouTube</a></div></div>';
+  el.addEventListener('click',e=>{if(e.target===el)closeTrailer();});
+  document.body.appendChild(el);
+}
+function closeTrailer(){const el=$('#trailer');if(el)el.remove();}
+const trailerBtn=(d,cls)=>d&&d.trailer?'<button class="'+(cls||'btn ghost')+'" data-act="trailer" data-key="'+d.trailer+'" data-title="'+esc(d.title||'')+'">\u25B6 Trailer</button>':'';
 const pv=a=>(a||[]).slice(0,8).map(x=>({provider_name:x.provider_name,logo_path:x.logo_path}));
 
 /* ============ records ============ */
@@ -1199,7 +1227,7 @@ function topCardHTML(top,d){
     '<h1>'+esc(title)+'</h1>'+
     '<span class="meta">'+[yr,d&&d.director,gs,hrs].filter(Boolean).map(esc).join(' \u00b7 ')+'</span>'+
     '<p>'+esc(whyLine(top))+'</p>'+
-    '<div class="acts"><button class="btn" data-act="open" data-id="'+id+'">Details</button><button class="btn ghost" data-act="notTonight" data-id="'+id+'">Not tonight</button></div></div>'+
+    '<div class="acts"><button class="btn" data-act="open" data-id="'+id+'">Details</button>'+trailerBtn(d)+'<button class="btn ghost" data-act="notTonight" data-id="'+id+'">Not tonight</button></div></div>'+
     '<div class="tags"><span>'+(top.owned?'In your collection':'New to you')+'</span><span>Picked for your taste</span></div></div>';
 }
 async function fillTopCard(top){
@@ -1939,6 +1967,7 @@ function renderModal(){
     '<div class="mmeta">'+esc((d.release_date||'').slice(0,4))+(d.director?' · '+esc(d.director):'')+(hrs?' · '+hrs:'')+
     ' · '+(d.genre_ids||[]).map(g=>GENRES[g]).filter(Boolean).join(', ')+'</div>'+
     (d.tagline?'<div class="mtag">“'+esc(d.tagline)+'”</div>':'')+
+    (d.trailer?'<div style="margin-top:12px">'+trailerBtn(d,'btn')+'</div>':'')+
     '<div class="msec"><h4>Your rating</h4>'+starsHTML(d.id,r?r.rating:null,true)+'</div></div></div>'+
     '<p style="margin-top:14px;color:var(--dim);font-size:14px">'+esc(d.overview||'')+'</p>'+
     '<div class="msec"><h4>On your shelf</h4><div class="row">'+
@@ -1995,6 +2024,8 @@ document.addEventListener('click',async e=>{
   const act=el.dataset.act,id=+el.dataset.id||null;
   if(act==='open'){openModal(id);return;}
   if(act==='closeModal'){closeModal();return;}
+  if(act==='trailer'){openTrailer(el.dataset.key,el.dataset.title);return;}
+  if(act==='closeTrailer'){closeTrailer();return;}
   if(act==='saveKey'){saveKeyFlow();return;}
   if(act==='reshuffle'){shuffleBump++;render();return;}
   if(act==='notTonight'){state.skips[id]=Date.now()-29*DAY;remember(known.get(id)||{id});saveSoon();render();return;}
@@ -2144,7 +2175,7 @@ document.addEventListener('change',e=>{
   else r.stores=r.stores.filter(x=>x!==s);
   touch(r);
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modalId!=null)closeModal();});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if($('#trailer')){closeTrailer();return;}if(modalId!=null)closeModal();});
 window.addEventListener('pagehide',()=>{if(dirty)save();});
 document.addEventListener('visibilitychange',()=>{if(dirty&&document.visibilityState==='hidden')save();});
 function refreshCard(id){
