@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Marquee — your movie shelf</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#0d0f14; --panel:#151924; --panel2:#1c2230; --line:#262e40;
@@ -128,13 +130,114 @@ h2:first-child{margin-top:4px}
 .note{font-size:12px;color:var(--faint)}
 .searchbar{display:flex;gap:10px;margin-bottom:16px}
 hr.sp{border:none;border-top:1px solid var(--line);margin:22px 0}
+
+/* ===== Marquee look, Dec 2026: deep dark, gold, rounded, posters first ===== */
+:root{--bg:#07070A;--panel:rgba(22,20,26,.62);--panel2:rgba(255,255,255,.07);--line:rgba(255,255,255,.09);
+  --text:#F4F1EA;--dim:#BDB8AF;--faint:#A9A49B;--gold:#F0B952;--accent:#F0B952;--accent2:#F0C774;--radius:18px}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(1200px 700px at 50% -10%,#24141f 0%,#0b080c 55%,#07070A 100%) fixed,#07070A}
+a{color:var(--gold)}
+.disp{font-family:'Bebas Neue',Impact,sans-serif;font-weight:400;letter-spacing:.5px;line-height:.9}
+.yrs{font-family:Inter,sans-serif;font-weight:600;font-size:.32em;margin-left:1px;letter-spacing:0}
+header{background:rgba(10,8,12,.62);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid rgba(255,255,255,.06)}
+.hwrap{max-width:1312px;padding:12px 20px}
+.logo{font-family:'Bebas Neue',sans-serif;font-weight:400;font-size:30px;letter-spacing:5px;color:var(--gold);text-shadow:0 0 18px rgba(240,185,82,.45)}
+.logo .ic,.logo .tick{display:none}
+nav button{color:var(--dim)}
+nav button.on{background:rgba(255,255,255,.14);color:var(--text)}
+nav button:not(.on):hover{background:rgba(255,255,255,.07)}
+main{max-width:1312px;padding:16px 20px 110px}
+h2{font-size:19px;font-weight:700;letter-spacing:-.1px;margin:30px 0 2px}
+.sub{color:var(--faint);font-size:13px;margin-bottom:12px}
+.panel,.stat{background:var(--panel);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:20px}
+.hero{background:var(--panel);border:1px solid var(--line);border-radius:24px}
+.btn{background:#F4F1EA;color:#0B0A0D;border-radius:999px;padding:12px 24px}
+.btn.ghost{background:rgba(120,116,110,.32);color:var(--text);border:none}
+.chip{border-radius:999px}
+.chip.on{background:rgba(240,185,82,.16);border-color:var(--gold);color:#F0C774}
+.filters .chip.sel{background:var(--gold);border-color:var(--gold);color:#0B0A0D}
+input,select,textarea{background:rgba(255,255,255,.06);border-radius:12px}
+input:focus,select:focus,textarea:focus{border-color:var(--gold)}
+.stat b{color:var(--gold);font-family:'Bebas Neue',sans-serif;font-weight:400;font-size:40px;line-height:1}
+.bar{background:linear-gradient(90deg,#B9822C,#F0B952);box-shadow:0 0 12px rgba(240,185,82,.35);height:6px}
+.barrow{grid-template-columns:110px 1fr 120px}
+.barrow span:last-child{font-size:13px;color:var(--faint);text-align:right}
+/* posters */
+.card{background:transparent;border:none;border-radius:0;overflow:visible}
+.poster{border-radius:12px;overflow:hidden;background:#15141A;box-shadow:0 10px 24px rgba(0,0,0,.55);transition:transform .2s ease-out,box-shadow .2s ease-out}
+.poster:hover{transform:translateY(-4px) scale(1.03);box-shadow:0 18px 36px rgba(0,0,0,.7)}
+.badges{top:auto;bottom:8px;left:50%;transform:translateX(-50%);flex-wrap:nowrap;white-space:nowrap}
+.badge{font-size:11px;padding:4px 9px;border-radius:7px;background:rgba(10,10,14,.72);border:1px solid rgba(255,255,255,.18);color:var(--text)}
+.badge.rt,.badge.love{background:#F0B952;border-color:#F0B952;color:#0B0A0D}
+.badge.own{color:var(--text)}
+.cbody{padding:8px 2px 0}
+.ctitle{font-size:13px;font-weight:600;color:var(--dim)}
+.why{color:var(--faint)}
+.why b{color:var(--dim)}
+.stars button.lit{color:var(--gold)}
+.xbtn{top:8px;right:8px;z-index:3}
+/* rows that scroll on a phone and sit in a grid on a computer */
+.rowx{display:flex;gap:12px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:4px 20px 10px;scroll-snap-type:x proximity}
+.rowx::-webkit-scrollbar{display:none}
+.rowx>.card{flex:0 0 128px;scroll-snap-align:start}
+.rowx.rate>.card{flex-basis:168px}
+@media(min-width:900px){.rowx{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px;overflow:visible;margin:0;padding:6px 0 10px}.rowx>.card{flex:auto}}
+/* hall of fame numbers */
+.fame{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:12px 20px 10px}
+.fame::-webkit-scrollbar{display:none}
+.fame .fi{flex:0 0 auto;display:flex;align-items:flex-end}
+.fame .num{font-family:'Bebas Neue',sans-serif;font-size:138px;line-height:.75;color:#07070A;-webkit-text-stroke:2px #5A554D;margin-right:-14px}
+.fame .card{width:104px}
+.fame .cbody{display:none}
+@media(min-width:900px){.fame .num{font-size:190px;margin-right:-20px}.fame .card{width:132px}}
+/* tonight's pick */
+.topcard{position:relative;border-radius:26px;overflow:hidden;background:#0c0a0d;height:640px;margin:6px 0 8px;box-shadow:0 24px 60px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.06)}
+.topcard img.bd{position:absolute;top:0;left:0;width:100%;height:420px;object-fit:cover;object-position:42% 20%}
+.topcard .fade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(12,10,13,0) 0%,rgba(12,10,13,0) 44%,rgba(12,10,13,.88) 62%,#0c0a0d 70%)}
+.topcard .txt{position:absolute;left:18px;right:18px;top:382px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px}
+.kicker{font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--gold)}
+.topcard h1{font-family:'Bebas Neue',sans-serif;font-weight:400;font-size:84px;line-height:.9;margin:0;text-shadow:0 6px 30px rgba(0,0,0,.6)}
+.topcard .meta{font-size:13px;color:#CFCAC1}
+.topcard p{font-size:14px;line-height:1.45;color:var(--dim);max-width:420px}
+.topcard .acts{display:flex;gap:10px;margin-top:6px}
+.topcard .tags{display:none}
+@media(min-width:900px){
+  .topcard{height:620px;border-radius:28px}
+  .topcard img.bd{left:auto;right:0;width:84%;height:100%;object-position:center 30%}
+  .topcard .fade{background:linear-gradient(90deg,#0c0a0d 0%,#0c0a0d 14%,rgba(12,10,13,.85) 28%,rgba(12,10,13,.15) 50%,rgba(12,10,13,0) 66%),linear-gradient(180deg,rgba(12,10,13,0) 60%,rgba(12,10,13,.7) 100%)}
+  .topcard .txt{left:52px;right:auto;top:auto;bottom:56px;width:420px;align-items:flex-start;text-align:left;gap:14px}
+  .topcard h1{font-size:150px}
+  .topcard .meta{font-size:16px}.topcard p{font-size:18px}
+  .topcard .tags{display:flex;position:absolute;right:24px;bottom:22px;gap:8px;font-size:12px;font-weight:700}
+  .topcard .tags span{padding:7px 12px;border-radius:999px;background:rgba(22,20,26,.55);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.08)}
+}
+/* bottom bar on a phone */
+@media(max-width:719px){
+  header{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(10,8,12,.94)}
+  nav{position:fixed;left:0;right:0;bottom:0;z-index:45;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;padding:6px 4px calc(10px + env(safe-area-inset-bottom));
+    background:rgba(10,8,12,.72);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border-top:1px solid rgba(255,255,255,.08)}
+  nav button{min-height:48px;padding:6px 2px;font-size:11px;border-radius:12px}
+  nav button.on{background:transparent;color:var(--text)}
+}
+/* movie page */
+.msheet{background:#0c0a0d;border:1px solid rgba(255,255,255,.08);border-radius:26px 26px 0 0}
+@media(min-width:720px){.msheet{border-radius:26px}}
+.mglow{position:absolute;left:-60px;right:-60px;top:-60px;height:560px;background-size:cover;background-position:center;filter:blur(38px) saturate(130%);opacity:.5;pointer-events:none}
+.mglow2{position:absolute;left:0;right:0;top:0;height:560px;background:linear-gradient(180deg,rgba(12,10,13,.2),#0c0a0d 92%);pointer-events:none}
+.msheet{position:absolute;overflow-x:hidden}
+.mwrap{position:relative}
+.mhead img{width:150px;border-radius:16px;box-shadow:0 24px 50px rgba(0,0,0,.65)}
+.mtitle{font-family:'Bebas Neue',sans-serif;font-weight:400;font-size:52px;line-height:.95;letter-spacing:.5px}
+.mclose{position:sticky;z-index:5;background:rgba(22,20,26,.6);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.msec h4{color:var(--gold);font-size:11px;letter-spacing:2px}
+.prov{border-radius:10px;background:rgba(255,255,255,.06)}
+#toast{background:rgba(22,20,26,.9);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 </head>
 <body>
 <header>
   <div class="hwrap">
-    <div class="logo">🎬 Marquee <span class="tick">★</span></div>
+    <div class="logo">MARQUEE</div>
     <nav id="nav">
       <button data-tab="tonight">Tonight</button>
       <button data-tab="search">Search</button>
@@ -225,9 +328,18 @@ function load(){
     }
   }catch(e){}
   migrateScale();
+  // PD, Dec 29 2026: "I don't want to read my movies, I want to watch them" and "Nothing is
+  // ever, always, or never... It's just not my preference." Subtitled or dubbed films rank
+  // lower and only an outstanding one that fits him comes up now and then; never blocked.
+  if(!state.settings.langSet2612b){state.settings.langPref='rarely';state.settings.langSet2612b=true;}
+  // PD, Dec 29 2026: he has seen Heat. It counts as seen, with no score.
+  if(!state.settings.seenSeed2612){
+    for(const m of Object.values(state.movies))if(m.title==='Heat'&&m.year==='1995'&&!m.seen){m.seen=true;m.updatedAt=Date.now();}
+    state.settings.seenSeed2612=true;
+  }
   // prune records with no real interaction, and stale skips
   for(const [id,m] of Object.entries(state.movies))
-    if(m.rating==null && !m.owned && !m.loved && !m.watchlist && !m.dismissed && !(m.note||'').trim()) delete state.movies[id];
+    if(m.rating==null && !m.owned && !m.loved && !m.seen && !m.watchlist && !m.dismissed && !(m.note||'').trim()) delete state.movies[id];
   for(const [id,t] of Object.entries(state.skips)) if(Date.now()-t>45*DAY) delete state.skips[id];
   // deploy-time key: skip the setup screen entirely when the site ships with one baked in
   if(!state.settings.apiKey&&!BUILT_IN_KEY.startsWith('__'))state.settings.apiKey=BUILT_IN_KEY;
@@ -290,13 +402,14 @@ function pruneCache(){
 }
 async function details(id){
   const ck='det:'+id, c=state.cache[ck];
-  if(c&&Date.now()-c.t<7*DAY)return c.d;
-  const d=await api('/movie/'+id,{append_to_response:'watch/providers'});
+  if(c&&Date.now()-c.t<7*DAY&&c.d.backdrop_path!==undefined)return c.d;
+  const d=await api('/movie/'+id,{append_to_response:'watch/providers,credits'});
   const all=(d['watch/providers']&&d['watch/providers'].results)||{};
   const p=all[state.settings.region||'US']||all.US||null;
   const sd={id:d.id,title:d.title,tagline:d.tagline,overview:d.overview,runtime:d.runtime,
     release_date:d.release_date,vote_average:d.vote_average,vote_count:d.vote_count,
-    poster_path:d.poster_path,genre_ids:(d.genres||[]).map(g=>g.id),
+    poster_path:d.poster_path,backdrop_path:d.backdrop_path||null,genre_ids:(d.genres||[]).map(g=>g.id),
+    director:((d.credits&&d.credits.crew)||[]).filter(x=>x.job==='Director').map(x=>x.name).slice(0,1).join(''),
     providers:p?{link:p.link,flatrate:pv(p.flatrate),rent:pv(p.rent),buy:pv(p.buy)}:null};
   state.cache[ck]={t:Date.now(),d:sd};saveSoon();
   return sd;
@@ -315,7 +428,8 @@ function record(id){
   return state.movies[id];
 }
 const getRec=id=>state.movies[id]||null;
-const interacted=r=>!!r&&(r.rating!=null||r.owned||r.loved||r.watchlist||r.dismissed||(r.note||'').trim()!=='');
+const interacted=r=>!!r&&(r.rating!=null||r.owned||r.loved||r.seen||r.watchlist||r.dismissed||(r.note||'').trim()!=='');
+const seenIt=r=>!!r&&(r.seen||r.rating!=null||r.loved);
 function fresh(m){
   if(interacted(getRec(m.id)))return false;
   const sk=state.skips[m.id];
@@ -332,7 +446,49 @@ const FACT_TTL=45*DAY, FACT_CAP=2400;
 // Buying a film is evidence. Weaker evidence than sitting down and scoring it, so it
 // carries less weight and a milder value - but it is not nothing, and it should teach
 // the model the same things a rating does: themes, film-makers, craft.
-const OWN_W=0.35, OWN_VALUE=0.3, OWN_LOVED_BONUS=0.3;
+const OWN_W=0.35, OWN_VALUE=0.3, OWN_LOVED_BONUS=0.3, OWN_RATED_W=1.25;
+// Your own "why" note is read too. Plain words in it map onto the same quick
+// reactions the buttons give ("the dialogue was sharp" counts like "great story"),
+// and a name in it that belongs to that movie (a director, an actor, a theme)
+// counts a little extra for that one thing. "not" or "no" just before a word
+// skips it, so "not slow at all" is never read as "dragged".
+const NOTE_NAME_FX=1;
+const NOTE_WORDS=[
+  ['great story',/\b(story|stories|plot|script|writing|written|dialogue|dialog|screenplay)\b/],
+  ['smart',/\b(smart|clever|intelligent|brilliant|layered|thought[- ]provoking)\b/],
+  ['tight pacing',/\b(tense|tension|intense|gripping|edge of (my|your) seat|kept me)\b/],
+  ['dragged',/\b(slow|dragged|drags|boring|too long|long-winded)\b/],
+  ['gorgeous',/\b(beautiful|gorgeous|stunning|shot|visuals?|cinematography|looks amazing)\b/],
+  ['stellar cast',/\b(acting|performances?|cast|acted)\b/],
+  ['moved me',/\b(moved|moving|cried|tears|emotional|heart)\b/],
+  ['predictable',/\b(predictable|clich(e|é)d?|campy|cheesy|corny|formulaic)\b/],
+  ['too cruel',/\b(too (violent|cruel|dark|gory)|disturbing)\b/],
+  ['rewatchable',/\b(rewatch|watch (it )?again|over and over)\b/],
+];
+const NOTE_BAD=/\b(bad|weak|hated|terrible|awful|disappointing|ruined|lame)\b/;
+const noteCache=new Map();
+function noteRead(m){
+  const raw=((m&&m.note)||'').trim();
+  if(!raw)return null;
+  const key=m.id+'|'+raw;
+  if(noteCache.has(key))return noteCache.get(key);
+  const t=raw.toLowerCase();
+  const negated=re=>{const x=t.match(re);if(!x)return true;const before=t.slice(Math.max(0,x.index-12),x.index);return /\b(not|no|never|wasn't|isn't|didn't)\b[^.,!?]*$/.test(before);};
+  const tags=[];
+  for(const [tag,re] of NOTE_WORDS)if(re.test(t)&&!negated(re))tags.push(tag);
+  if(/\bending\b/.test(t))tags.push(NOTE_BAD.test(t)?'weak ending':'killer ending');
+  const names=new Set();
+  const f=state.facts[m.id];
+  if(f)for(const k of featuresOf(f)){
+    const nm=(state.names[k]||'').toLowerCase();
+    if(nm.length<4)continue;
+    const last=nm.split(' ').pop();
+    if(t.includes(nm)||(k[0]!=='k'&&last.length>=4&&new RegExp('\\b'+last.replace(/[^a-z0-9]/g,'')+'\\b').test(t)))names.add(k);
+  }
+  const out={tags:[...new Set(tags)],names:names};
+  noteCache.set(key,out);
+  return out;
+}
 // "I loved it" without a number: weaker than a score, much stronger than owning it.
 const LOVED_W=0.8, LOVED_VALUE=2;
 // "terrible", "not my thing": a dislike in his own words, without a number. Counts against.
@@ -369,14 +525,45 @@ const avoidPenalty=m=>{
   const ids=[].concat((f.c||[]).map(i=>'c'+i),(f.d||[]).map(i=>'d'+i));
   return ids.some(k=>list.includes(String(state.names[k]||'').toLowerCase()))?99:0;
 };
-const penalty=m=>langPenalty(m)+eraPenalty(m)+avoidPenalty(m);
+// Movie types (PD, Dec 29 2026: "I'm probably not going to watch a Christmas movie in July";
+// "I'm not even a big horror guy... there's a difference between like horror and thriller").
+// Christmas movies are only SUGGESTED in season; search and the shelf still show them.
+// The window is Claude's pick, not PD's: change from/to here (month-day).
+const SEASON={christmas:{label:'Christmas',from:'11-15',to:'12-31'}};
+const CHRISTMAS_TITLE=/\b(christmas|xmas|grinch|santa claus|santa clause|nutcracker|noel)\b/i;
+const CHRISTMAS_KW=/christmas|santa claus|holiday season/i;
+const inWindow=(w,d=new Date())=>{const md=String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');return w.from<=w.to?(md>=w.from&&md<=w.to):(md>=w.from||md<=w.to);};
+function isChristmas(m){
+  const t=m.title||'';
+  if(CHRISTMAS_TITLE.test(t)||/^elf$/i.test(t))return true;
+  const f=state.facts[m.id];
+  return !!(f&&(f.k||[]).some(k=>CHRISTMAS_KW.test(String(state.names['k'+k]||''))));
+}
+const seasonPenalty=m=>(isChristmas(m)&&!inWindow(SEASON.christmas))?2.5:0;
+// Horror is its own type (genre 27), apart from Thriller (53). A film tagged both is
+// treated as horror, because that is how it will feel to watch. Low, not banned:
+// a horror pick has to be clearly better than the rest, unless his own ratings and
+// collection show he likes horror after all.
+const HORROR_PEN=0.6;
+let horrorFitCache={n:-1,v:0};
+// horror only escapes the penalty once it is a real favorite: at least a fifth as strong
+// as his top type. Owning a few horror films alone does not get it there.
+const horrorFit=()=>{const n=Object.keys(state.movies).length;if(horrorFitCache.n!==n){const w=genreWeights();horrorFitCache={n,v:(w[27]||0)/maxWeight(w)};}return horrorFitCache.v;};
+const isHorror=m=>(m.genre_ids||m.genres||((state.facts[m.id]||{}).g)||[]).map(Number).includes(27);
+const horrorPenalty=m=>(isHorror(m)&&horrorFit()<0.2)?HORROR_PEN:0;
+const penalty=m=>langPenalty(m)+eraPenalty(m)+avoidPenalty(m)+seasonPenalty(m)+horrorPenalty(m);
 // "Lesser known" must not mean "nobody watched it because it is bad". A film with 200
 // votes and an 8.0 average is usually noise, not a discovery. New releases get a lower
 // bar because votes take months to accumulate - that is how something like Tuner gets
 // through while a straight-to-streaming misfire does not.
 const THIS_YEAR=new Date().getFullYear();
 function qualityOk(m){
+  const lg=m.original_language||m.l;
   const v=m.vote_average||0, n=m.vote_count||0;
+  if(lg&&lg!=='en'){
+    if(langPref()==='never')return false;
+    if(langPref()==='rarely'&&!(v>=7.5&&n>=1500))return false;   // only the outstanding ones
+  }
   const y=+((m.release_date||'').slice(0,4))||0;
   if(!y)return n>=400&&v>=6.2;
   if(y>=THIS_YEAR-1)return n>=60&&v>=6.2;    // recent: reachable, but must not be dire
@@ -489,7 +676,9 @@ function tasteVector(){
     if(!state.facts[m.id])continue;
     // Hating something is a stronger, more considered signal than liking it, and there
     // are always fewer of them - without this they get shrunk into irrelevance.
-    if(m.rating!=null)docs.push({m:m,wt:m.rating<=2?1.6:(m.rating<=3?1.3:1),rated:true});
+    // A film you rated 7 or higher AND bought counts a little more than one you only
+    // rated, because buying it is a second yes. Owning never lifts a low rating.
+    if(m.rating!=null)docs.push({m:m,wt:m.rating<=2?1.6:(m.rating<=3?1.3:((useOwned&&m.owned&&m.rating>=7)?OWN_RATED_W:1)),rated:true});
     else if(m.loved)docs.push({m:m,wt:LOVED_W,rated:false,loved:true});
     else if(m.disliked)docs.push({m:m,wt:DISLIKED_W,rated:false,disliked:true});
     else if(useOwned&&m.owned)docs.push({m:m,wt:OWN_W,rated:false});
@@ -508,10 +697,13 @@ function tasteVector(){
     for(const f of featuresOf(state.facts[m.id])){
       const ch=CHAN[f[0]]||'all';
       let c=(d.rated&&m.sub&&ch!=='all'&&m.sub[ch]!=null)?m.sub[ch]-centre:base;
-      if(d.rated)for(const t of m.tags||[]){
+      const nr=(d.rated||d.loved)?noteRead(m):null;
+      const tagsHere=[...new Set((d.rated?(m.tags||[]):[]).concat(nr?nr.tags:[]))];
+      for(const t of tagsHere){
         const fx=TAGFX[t];
         if(fx)c+=(fx[ch]||0)+(fx.all||0);
       }
+      if(nr&&nr.names.has(f))c+=c>=0?NOTE_NAME_FX:-NOTE_NAME_FX;
       c+=bonus;
       sum[f]=(sum[f]||0)+d.wt*c;
       wsum[f]=(wsum[f]||0)+d.wt;
@@ -732,7 +924,7 @@ async function getNewReleases(exclude){
     for(const m of shortlist){
       const ds=deepScore(m.id,tv);
       sc.set(m.id,cheap(m)+(ds?2.2*ds.score:0));
-      if(ds&&ds.top.length)m._why={feats:ds.top};
+      if(ds&&ds.top.length)m._why=Object.assign({},m._why&&!m._why.genre?m._why:{},{feats:ds.top});
     }
     shortlist.sort((a,b)=>sc.get(b.id)-sc.get(a.id));
   }
@@ -788,13 +980,12 @@ function posterHTML(m){
   const p=m.poster_path||m.poster;
   const r=getRec(m.id);
   let badges='';
-  if(r&&r.loved)badges+='<span class="badge love">♥ LOVED</span>';
-  if(r&&r.owned)badges+='<span class="badge own">OWNED</span>';
-  if(r&&r.watchlist)badges+='<span class="badge wl">WATCHLIST</span>';
-  const va=m.vote_average||m.vote;
-  if(va)badges+='<span class="badge tm">★ '+(+va).toFixed(1)+'</span>';
+  if(r&&r.rating!=null)badges+='<span class="badge rt">'+r.rating+'</span>';
+  else if(r&&r.loved)badges+='<span class="badge love">Loved</span>';
+  if(r&&r.owned&&!(r.rating!=null||r.loved))badges+='<span class="badge own">Owned</span>';
+  else if(!r||!r.owned){if(r&&r.watchlist)badges+='<span class="badge wl">Saved</span>';}
   return '<button class="poster" data-act="open" data-id="'+m.id+'" aria-label="Details">'+
-    (p?'<img loading="lazy" src="'+IMG+'w342'+p+'" alt="">':'<span class="noimg">🎞️</span>')+
+    (p?'<img loading="lazy" src="'+IMG+'w342'+p+'" alt="'+esc(m.title||'')+' poster">':'<span class="noimg">'+esc(m.title||'')+'</span>')+
     '<span class="badges">'+badges+'</span></button>';
 }
 function cardHTML(m,opts={}){
@@ -817,11 +1008,15 @@ function cardHTML(m,opts={}){
     (y.feats||[]).forEach(f=>bits.push(esc(f)));
     if(bits.length)why='<div class="why">'+bits.join(' · ')+'</div>';
   }
+  if(opts.compact)return '<div class="card" data-cid="'+m.id+'" data-compact="1">'+corner+posterHTML(m)+
+    '<div class="cbody"><div class="ctitle">'+esc(title)+' <span class="yr">'+esc(year)+'</span></div></div></div>';
   return '<div class="card" data-cid="'+m.id+'">'+corner+posterHTML(m)+
     '<div class="cbody"><div class="ctitle">'+esc(title)+' <span class="yr">'+esc(year)+'</span></div>'+
     why+starsHTML(m.id,rating,false)+'<div class="cacts">'+acts+'</div></div></div>';
 }
-function gridHTML(list,opts){return '<div class="grid">'+list.map(m=>cardHTML(m,opts)).join('')+'</div>';}
+function gridHTML(list,opts){opts=opts||{};return '<div class="grid'+(opts.row?' rowx'+(opts.compact?'':' rate'):'')+'">'+list.map(m=>cardHTML(m,opts)).join('')+'</div>';}
+const recToM=r=>({id:r.id,title:r.title,release_date:r.year?r.year+'-01-01':'',poster_path:r.poster,vote_average:r.vote,genre_ids:r.genres});
+const decadeHTML=d=>esc(d.replace(/s$/,''))+'<span class="yrs">s</span>';
 const skeletons=n=>'<div class="grid">'+Array.from({length:n},()=>'<div class="skel"></div>').join('')+'</div>';
 
 /* ============ views ============ */
@@ -877,19 +1072,26 @@ async function renderTonight(v){
     '<div class="panel" style="margin-bottom:20px;border-color:var(--accent2)">'+
     '<p class="note" id="studyProg">\u1f9e0 Reading the themes, film-makers and craft behind your ratings'+
     (nStudy?' \u2014 '+nStudy+' to go':'')+'\u2026</p></div>':'';
+  const tvNow=learning?null:tasteVector();
+  const collection=ownedPicks(tvNow);
+  const fame=hallOfFame();
+  const xmas=inWindow(SEASON.christmas)?Object.values(state.movies).filter(m=>m.owned&&!m.dismissed&&isChristmas(m)):[];
   v.innerHTML=cloudPanelHTML()+studyBanner+ratingsBanner+seedBanner+
-    '<div class="hero"><h1>'+(learning?'Let’s learn your taste 🎯':'Tonight’s picks 🍿')+'</h1>'+
-    '<p>'+(learning
-      ?'Rate a few movies you’ve already seen (just tap the stars — that’s it). After 3 or so ratings I can start picking movies <b>for you</b>.'
-      :'Chosen from '+(nRated>=3?nRated+' ratings you’ve given me':'the '+nOwned+' movies you own')+'. Picks refresh every day — and the more you rate, the sharper they get.')+'</p>'+
-    (learning?'':'<p style="margin-top:10px"><button class="btn ghost small" data-act="reshuffle">🔀 Show me different picks</button></p>')+
-    '</div>'+
-    (learning?'':'<h2>Picked for you tonight</h2><div class="sub">Because of what you rated 8–10 — and what’s in your collection</div><div id="secPicks">'+skeletons(6)+'</div>'+
-      '<h2>Hidden gems you might’ve missed</h2><div class="sub">Lesser-known movies that fit your taste — the “Tuner” shelf</div><div id="secGems">'+skeletons(3)+'</div>'+
-      '<h2>New &amp; worth a look</h2><div class="sub">Recent releases that match your taste, not whatever had the biggest marketing budget</div><div id="secNew">'+skeletons(6)+'</div>')+
+    (learning
+      ?'<div class="hero"><h1>Let\u2019s learn your taste</h1><p>Rate a few movies you\u2019ve already seen. After 3 or so ratings I can start picking movies <b>for you</b>.</p></div>'
+      :'<div id="secHero"><div class="skel" style="height:520px;border-radius:26px"></div></div>')+
+    (!learning&&fame.length?'<h2>Your Hall of Fame</h2><div class="sub">Your 10s and the movies you love</div><div class="fame">'+
+      fame.slice(0,10).map((r,i)=>'<div class="fi"><span class="num">'+(i+1)+'</span>'+cardHTML(recToM(r),{compact:true})+'</div>').join('')+'</div>':'')+
+    (learning?'':'<h2>Picked for you tonight</h2><div class="sub">Because of what you rated 8 to 10, and what you own</div><div id="secPicks">'+skeletons(6)+'</div>'+
+      (collection.length>1?'<h2>From your collection</h2><div class="sub">Movies you own and haven\u2019t rated, best fit first</div>'+gridHTML(collection.slice(1,13).map(recToM),{compact:true,row:true}):'')+
+      typeRowsHTML(collection)+
+      (xmas.length?'<h2>Christmas</h2><div class="sub">Shown until Dec 31</div>'+gridHTML(xmas.map(recToM),{compact:true,row:true}):'')+
+      '<h2>Hidden gems you might\u2019ve missed</h2><div class="sub">Lesser-known movies that fit your taste</div><div id="secGems">'+skeletons(3)+'</div>'+
+      '<h2>New and worth a look</h2><div class="sub">Recent releases that match your taste</div><div id="secNew">'+skeletons(6)+'</div>')+
     '<h2>'+(learning?'Have you seen these?':'Keep training my taste')+'</h2>'+
-    '<div class="sub">Tap stars if you’ve seen it · “Haven’t seen it” just skips it</div>'+
-    '<div id="secRate">'+skeletons(8)+'</div>';
+    '<div class="sub">Tap a score if you\u2019ve seen it. \u201cHaven\u2019t seen it\u201d just skips it</div>'+
+    '<div id="secRate">'+skeletons(8)+'</div>'+
+    (learning?'':'<p style="margin-top:18px"><button class="btn ghost small" data-act="reshuffle">Show me different picks</button></p>');
   const chosen=new Set();
   const fill=async(sel,fn,opts,emptyMsg)=>{
     const el=$(sel); if(!el)return;
@@ -904,13 +1106,90 @@ async function renderTonight(v){
   };
   (async()=>{
     if(!learning){
-      const clear={dismiss:true,skip:true,skipLabel:'Don’t know it'};
-      await fill('#secPicks',getPicks,clear,'Rate a few more movies 8–10 and picks will show up here.');
+      const clear={skip:true,skipLabel:'Don\u2019t know it',compact:true,row:true};
+      let picks=[];
+      try{picks=await getPicks();}catch(e){}
+      const ownNight=Math.floor(Date.now()/DAY)%4===0;
+      const ownTop=collection.find(m=>!m.seen);
+      const en=m=>{const l=m.original_language||m.l;return !l||l==='en';};
+      const firstEn=picks.find(en);
+      const top=(ownNight&&ownTop)?{rec:ownTop,owned:true}:(firstEn?{m:firstEn}:(ownTop?{rec:ownTop,owned:true}:null));
+      if(top)fillTopCard(top);else{const el=$('#secHero');if(el)el.innerHTML='';}
+      let subs=0;const rest=picks.filter(m=>(!top||!top.m||m.id!==top.m.id)&&(en(m)||subs++<1));
+      await fill('#secPicks',async()=>rest,clear,'Rate a few more movies 8 to 10 and picks will show up here.');
       await fill('#secGems',()=>getGems(chosen),clear,'Rate a few more movies to unlock hidden gems.');
-      await fill('#secNew',()=>getNewReleases(chosen),clear,'Nothing new matches right now — check back tomorrow.');
+      await fill('#secNew',()=>getNewReleases(chosen),clear,'Nothing new matches right now. Check back tomorrow.');
     }
-    fill('#secRate',()=>getRateQueue(chosen),{skip:true},'You’ve been through today’s queue — come back tomorrow!');
+    fill('#secRate',()=>getRateQueue(chosen),{skip:true,row:true},'You\u2019ve been through today\u2019s queue. Come back tomorrow!');
   })();
+}
+// Movies you own and haven't rated, ordered by how well they fit what you rate highly.
+function ownedPicks(tv){
+  const w=genreWeights(),mx=maxWeight(w);
+  return Object.values(state.movies)
+    .filter(m=>m.owned&&m.rating==null&&!m.loved&&!m.dismissed&&!m.disliked&&!(state.skips[m.id]&&Date.now()-state.skips[m.id]<30*DAY))
+    .map(m=>{const ds=tv?deepScore(m.id,tv):null;
+      const g={genre_ids:m.genres||[]};
+      return {m:m,s:(ds?2.2*ds.score:0)+0.8*affinityNorm(g,w,mx)-penalty(Object.assign({genre_ids:m.genres||[]},m))+0.02*(m.vote||0)};})
+    .filter(x=>x.s>-5)
+    .sort((a,b)=>b.s-a.s).map(x=>x.m);
+}
+// Every movie scored 9 or 10 or marked loved: 10s first, then loved, then 9s, owned first in each.
+function hallOfFame(){
+  const grp=m=>m.rating===10?0:(m.rating==null&&m.loved?1:(m.rating===9?2:(m.loved&&m.rating>=8?1:9)));
+  return Object.values(state.movies).filter(m=>!m.dismissed&&grp(m)<9)
+    .sort((a,b)=>grp(a)-grp(b)||(b.owned?1:0)-(a.owned?1:0)||(b.updatedAt||0)-(a.updatedAt||0));
+}
+// One row for each of your top types, from the movies you own.
+function typeRowsHTML(collection){
+  const tg=topGenres(3);
+  const used=new Set(collection.slice(0,13).map(m=>m.id));
+  let h='';
+  for(const g of tg){
+    const list=collection.filter(m=>(m.genres||[]).map(Number).includes(g)&&!used.has(m.id)).slice(0,12);
+    if(list.length<4)continue;
+    list.forEach(m=>used.add(m.id));
+    const name=GENRES[g]||'';
+    h+='<h2>'+esc(name==='Sci-Fi'?'Sci-fi':name)+' you own</h2><div class="sub">Not rated yet, best fit first</div>'+gridHTML(list.map(recToM),{compact:true,row:true});
+  }
+  return h;
+}
+function whyLine(top){
+  if(top.owned){
+    const tg=topGenres(2).map(g=>GENRES[g]).filter(Boolean);
+    const fits=(top.rec.genres||[]).map(g=>GENRES[g]).filter(x=>tg.includes(x));
+    return 'You own it and haven\u2019t rated it yet.'+(fits.length?' '+fits.join(' and ')+' '+(fits.length>1?'are':'is')+' near the top of your taste.':'');
+  }
+  const y=top.m._why||{};
+  if(y.src){
+    const r=Object.values(state.movies).find(x=>x.title===y.src);
+    const how=r&&r.rating!=null?'you gave '+y.src+' a '+r.rating:(r&&r.loved?'you love '+y.src:'you rated '+y.src+' highly');
+    return 'Picked because '+how+(y.feats&&y.feats.length?'. It has '+y.feats.slice(0,2).join(' and ')+' in common with it.':'.');
+  }
+  if(y.feats&&y.feats.length)return y.feats.slice(0,2).join(' and ')+(y.feats.length>1?' run':' runs')+' through the movies you score highest.';
+  return 'Picked for what you score highest.';
+}
+function topCardHTML(top,d){
+  const r=top.owned?top.rec:null, m=top.m||{};
+  const title=r?r.title:(m.title||'');
+  const yr=r?(r.year||''):((m.release_date||'').slice(0,4));
+  const gs=((d&&d.genre_ids)||(r?r.genres:m.genre_ids)||[]).map(g=>GENRES[g]).filter(Boolean).slice(0,2).join(', ');
+  const hrs=d&&d.runtime?Math.floor(d.runtime/60)+'h '+(d.runtime%60)+'m':'';
+  const poster=r?r.poster:m.poster_path;
+  const img=d&&d.backdrop_path?IMG+'w1280'+d.backdrop_path:(poster?IMG+'w780'+poster:'');
+  const id=r?r.id:m.id;
+  return '<div class="topcard">'+(img?'<img class="bd" src="'+img+'" alt="'+esc(title)+'">':'')+'<div class="fade"></div>'+
+    '<div class="txt"><span class="kicker">Tonight\u2019s pick \u00b7 '+(top.owned?'in your collection':'new to you')+'</span>'+
+    '<h1>'+esc(title)+'</h1>'+
+    '<span class="meta">'+[yr,d&&d.director,gs,hrs].filter(Boolean).map(esc).join(' \u00b7 ')+'</span>'+
+    '<p>'+esc(whyLine(top))+'</p>'+
+    '<div class="acts"><button class="btn" data-act="open" data-id="'+id+'">Details</button><button class="btn ghost" data-act="notTonight" data-id="'+id+'">Not tonight</button></div></div>'+
+    '<div class="tags"><span>'+(top.owned?'In your collection':'New to you')+'</span><span>Picked for your taste</span></div></div>';
+}
+async function fillTopCard(top){
+  const el=$('#secHero');if(!el)return;
+  el.innerHTML=topCardHTML(top,null);
+  try{const d=await details(top.owned?top.rec.id:top.m.id);if(d&&$('#secHero'))$('#secHero').innerHTML=topCardHTML(top,d);}catch(e){}
 }
 
 function renderSearch(v){
@@ -1002,10 +1281,10 @@ function deepProfileHTML(){
     list.map(f=>'<span class="chip '+cls+'" style="cursor:default">'+esc(f.name)+'</span>').join('')+'</div>':'';
   const block=(label,list,cls)=>list.length?'<h4 style="margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--faint)">'+label+'</h4>'+chips(list,cls):'';
   const themes=rankedFeatures(tv,'k',10);
-  const avoid=rankedFeatures(tv,'k',5,true).concat(rankedFeatures(tv,'x',2,true));
+  // only things that show up across several films you scored low, never a one-off tag
+  const avoid=rankedFeatures(tv,'d',3,true,2).concat(rankedFeatures(tv,'c',3,true,2),rankedFeatures(tv,'k',4,true,3));
   const dirs=rankedFeatures(tv,'d',6),wris=rankedFeatures(tv,'w',6),cast=rankedFeatures(tv,'c',8);
-  return '<h2>Beyond genre</h2><div class="sub">Learned from '+tv.nRated+' rated'+
-    (tv.nOwned?' and '+tv.nOwned+' owned':'')+' films \u2014 average score '+tv.mean.toFixed(1)+', so anything below that counts against these; owning a film counts as a quieter yes</div>'+
+  return '<h2>Beyond genre</h2><div class="sub">Learned from the movies you\u2019ve scored, loved and own. Owning a movie counts as a quieter yes.</div>'+
     '<div class="panel">'+
     block('Themes you reward',themes,'on')+
     block('Directors',dirs,'on')+
@@ -1014,7 +1293,7 @@ function deepProfileHTML(){
     block('Craft you respond to',rankedFeatures(tv,'m',3).concat(rankedFeatures(tv,'f',3)),'wl on')+
     block('Shape of film that suits you',rankedFeatures(tv,'x',5),'wl on')+
     ownWordsHTML()+
-    (avoid.length?'<h4 style="margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--faint)">What drags a score down</h4>'+
+    (avoid.length?'<h4 style="margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--faint)">What pulls a pick down</h4>'+
       '<div class="row" style="gap:6px">'+avoid.map(f=>'<span class="chip x" style="cursor:default;border-color:var(--bad);color:var(--bad)">'+esc(f.name)+'</span>').join('')+'</div>':'')+
     '</div>';
 }
@@ -1035,10 +1314,13 @@ function renderTaste(v){
     dec[d]=(dec[d]||0)+wgt;
   });
   const decs=Object.entries(dec).sort((a,b)=>b[1]-a[1]);
-  const favs=rated.filter(m=>m.rating>=8).sort((a,b)=>b.rating-a.rating||b.updatedAt-a.updatedAt).slice(0,12);
+  const favs=hallOfFame();
   const avg=rated.length?(rated.reduce((a,m)=>a+m.rating,0)/rated.length).toFixed(1):'—';
-  const bar=(label,val,max,negBar)=>'<div class="barrow"><span>'+esc(label)+'</span><div><div class="bar'+(negBar?' barneg':'')+'" style="width:'+Math.round(Math.min(100,Math.abs(val)/Math.abs(max)*100))+'%"></div></div><span>'+(val>0?'+':'')+val.toFixed(1)+'</span></div>';
-  v.innerHTML='<h2>Your taste profile</h2><div class="sub">What your ratings and your collection tell me — this is exactly what drives your picks</div>'+
+  // plain words, not raw numbers: how big a part of your taste each one is
+  const word=(f,negBar)=>negBar?(f>=.5?'Usually not for you':'Not really your thing'):(f>=.8?'Your favorite':(f>=.45?'Big part of your taste':(f>=.25?'Strong':'Some')));
+  const bar=(label,val,max,negBar,rawLabel)=>{const f=Math.min(1,Math.abs(val)/Math.abs(max));
+    return '<div class="barrow"><span>'+(rawLabel?label:esc(label))+'</span><div><div class="bar'+(negBar?' barneg':'')+'" style="width:'+Math.round(f*100)+'%"></div></div><span>'+word(f,negBar)+'</span></div>';};
+  v.innerHTML='<div class="kicker" style="margin-top:8px">My Taste</div><h1 class="disp" style="font-size:56px;font-weight:400;margin:6px 0 4px">What you watch for</h1><div class="sub">What your ratings and your collection tell me. This is what drives your picks.</div>'+
     '<div class="statrow">'+
       '<div class="stat"><b>'+rated.length+'</b><span>rated</span></div>'+
       '<div class="stat"><b>'+all.filter(m=>m.loved).length+'</b><span>loved</span></div>'+
@@ -1049,11 +1331,12 @@ function renderTaste(v){
     (rated.length<3&&all.filter(m=>m.owned).length<10?'<div class="empty">Rate at least 3 movies (or load your collection) and your profile appears here.</div>':
     '<div class="panel"><h3>What you love</h3>'+(pos.length?pos.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,maxW,false)).join(''):'<p>Rate more movies 8–10.</p>')+
     (neg.length?'<h3 style="margin-top:16px">Not really your thing</h3>'+neg.map(([g,x])=>bar(GENRES[g]||('Genre '+g),x,minW,true)).join(''):'')+
-    (decs.length?'<h3 style="margin-top:16px">Your favorite eras</h3>'+decs.map(([d,n])=>bar(d,n,decs[0][1],false)).join(''):'')+
+    '<p class="sub" style="margin-top:12px">Horror and thrillers are kept apart. Christmas movies come up mostly in the holiday season, and horror comes up less unless you rate it well.</p>'+
+    (decs.length?'<h3 style="margin-top:16px">Your favorite eras</h3><div class="row" style="align-items:flex-end;gap:16px;margin-top:8px">'+decs.slice(0,4).map(([d,n],i)=>'<span class="disp" style="font-size:'+[64,44,38,30][i]+'px;color:'+['#F0B952','#D8D2C7','#B4AEA4','#7E796F'][i]+'">'+decadeHTML(d)+'</span>').join('')+'</div>':'')+
     '</div>'+
     deepProfileHTML()+
-    (favs.length?'<h2>Your hall of fame</h2><div class="sub">The movies doing the heavy lifting in your recommendations</div>'+
-      gridHTML(favs.map(r=>({id:r.id,title:r.title,release_date:r.year?r.year+'-01-01':'',poster_path:r.poster,vote_average:r.vote,genre_ids:r.genres})),{}):''));
+    (favs.length?'<h2 class="disp" style="font-size:44px;font-weight:400;margin-top:34px">Hall of Fame</h2><div class="sub">Every movie you scored 9 or 10 or marked loved. Your 10s come first, then loved, then 9s, with the ones you own first.</div>'+
+      gridHTML(favs.map(recToM),{compact:true}):''));
   favs.forEach(r=>remember({id:r.id,title:r.title,release_date:r.year?r.year+'-01-01':'',poster_path:r.poster,vote_average:r.vote,genre_ids:r.genres}));
 }
 
@@ -1071,8 +1354,8 @@ function renderSettings(v){
   '<div class="storeopts"><label><input type="checkbox" data-act="ownedSignal"'+(state.settings.ownedSignal!==false?' checked':'')+'> Let my collection nudge the picks</label></div>'+
   '<div class="row" style="margin-top:12px"><label class="note" for="langSel">Foreign-language films:</label>'+
   '<select id="langSel" data-act="langPref" style="width:auto">'+
-    '<option value="never"'+(langPref()==='never'?' selected':'')+'>Never \u2014 no subtitles</option>'+
-    '<option value="rarely"'+(langPref()==='rarely'?' selected':'')+'>Rarely \u2014 only if outstanding</option>'+
+    '<option value="never"'+(langPref()==='never'?' selected':'')+'>Leave them out</option>'+
+    '<option value="rarely"'+(langPref()==='rarely'?' selected':'')+'>Now and then, if it really fits me</option>'+
     '<option value="sometimes"'+(langPref()==='sometimes'?' selected':'')+'>Sometimes</option>'+
     '<option value="freely"'+(langPref()==='freely'?' selected':'')+'>No preference</option>'+
   '</select></div>'+
@@ -1630,16 +1913,17 @@ function renderModal(){
   const hrs=d.runtime?Math.floor(d.runtime/60)+'h '+(d.runtime%60)+'m':'';
   const provRow=(label,arr)=>arr&&arr.length?'<div class="msec"><h4>'+label+'</h4><div class="provrow">'+
     arr.map(p=>'<span class="prov">'+(p.logo_path?'<img src="'+IMG+'w45'+p.logo_path+'" alt="">':'')+esc(p.provider_name)+'</span>').join('')+'</div></div>':'';
-  $('#msheet').innerHTML='<button class="mclose" data-act="closeModal">✕</button><div class="mwrap">'+
+  $('#msheet').innerHTML=(d.poster_path?'<div class="mglow" style="background-image:url('+IMG+'w342'+d.poster_path+')"></div><div class="mglow2"></div>':'')+'<button class="mclose" data-act="closeModal" aria-label="Close">✕</button><div class="mwrap">'+
     '<div class="mhead">'+(d.poster_path?'<img src="'+IMG+'w342'+d.poster_path+'" alt="">':'')+
     '<div><div class="mtitle">'+esc(d.title)+'</div>'+
-    '<div class="mmeta">'+esc((d.release_date||'').slice(0,4))+(hrs?' · '+hrs:'')+' · TMDB ★ '+(d.vote_average||0).toFixed(1)+
+    '<div class="mmeta">'+esc((d.release_date||'').slice(0,4))+(d.director?' · '+esc(d.director):'')+(hrs?' · '+hrs:'')+
     ' · '+(d.genre_ids||[]).map(g=>GENRES[g]).filter(Boolean).join(', ')+'</div>'+
     (d.tagline?'<div class="mtag">“'+esc(d.tagline)+'”</div>':'')+
     '<div class="msec"><h4>Your rating</h4>'+starsHTML(d.id,r?r.rating:null,true)+'</div></div></div>'+
     '<p style="margin-top:14px;color:var(--dim);font-size:14px">'+esc(d.overview||'')+'</p>'+
     '<div class="msec"><h4>On your shelf</h4><div class="row">'+
       '<button class="chip love '+(r&&r.loved?'on':'')+'" data-act="love" data-id="'+d.id+'">'+(r&&r.loved?'♥ Loved':'♡ Loved it')+'</button>'+
+      '<button class="chip '+(r&&r.seen?'on':'')+'" data-act="seen" data-id="'+d.id+'">'+(r&&r.seen?'✓ Seen it':'I\u2019ve seen it')+'</button>'+
       '<button class="chip '+(r&&r.owned?'on':'')+'" data-act="own" data-id="'+d.id+'">'+(r&&r.owned?'✓ I own it':'I own it')+'</button>'+
       '<button class="chip wl '+(r&&r.watchlist?'on':'')+'" data-act="watch" data-id="'+d.id+'">'+(r&&r.watchlist?'✓ On watchlist':'Watch later')+'</button>'+
       '<button class="chip x" data-act="dismiss" data-id="'+d.id+'">'+(r&&r.dismissed?'Un-hide':'Not interested')+'</button></div>'+
@@ -1649,6 +1933,9 @@ function renderModal(){
     '<div class="msec"><h4>Quick reactions</h4>'+tagsHTML(d.id,r&&r.tags)+'</div>'+
     '<div class="msec"><h4>What did you think? <span style="text-transform:none;letter-spacing:0">(optional — I use this to understand your taste)</span></h4>'+
     '<textarea id="noteBox" rows="3" placeholder="e.g. loved the tension, hated the ending…">'+esc(r?r.note:'')+'</textarea>'+
+    (function(){const nr=r?noteRead(r):null;if(!nr||(!nr.tags.length&&!nr.names.size))return '';
+      const bits=nr.tags.concat([...nr.names].map(k=>state.names[k]).filter(Boolean));
+      return '<div class="note" style="margin-top:6px">Marquee reads this as: '+esc(bits.join(', '))+'</div>';})()+
     '<div class="row" style="margin-top:8px"><button class="btn small" data-act="saveNote" data-id="'+d.id+'">Save note</button></div></div>'+
     provRow('Stream it now',d.providers&&d.providers.flatrate)+
     provRow('Rent',d.providers&&d.providers.rent)+
@@ -1690,6 +1977,7 @@ document.addEventListener('click',async e=>{
   if(act==='closeModal'){closeModal();return;}
   if(act==='saveKey'){saveKeyFlow();return;}
   if(act==='reshuffle'){shuffleBump++;render();return;}
+  if(act==='notTonight'){state.skips[id]=Date.now()-29*DAY;remember(known.get(id)||{id});saveSoon();render();return;}
   if(act==='shelfFilter'){shelfFilter=el.dataset.val;renderShelf($('#view'));return;}
   if(act==='loadSeed'){loadSeed();return;}
   if(act==='loadRatings'){loadRatings();return;}
@@ -1740,6 +2028,13 @@ document.addEventListener('click',async e=>{
     else toast('Rating cleared');
     if(modalId===id)renderModal();
     refreshCard(id);
+    return;
+  }
+  if(act==='seen'){
+    const r=record(id);if(!r)return;
+    r.seen=!r.seen;touch(r);
+    toast(r.seen?'Marked as seen':'No longer marked as seen');
+    if(modalId===id)renderModal();else refreshCard(id);
     return;
   }
   if(act==='love'){
@@ -1840,7 +2135,7 @@ function refreshCard(id){
     const sk=c.querySelector('.chip[data-act="skip"]');
     const wrap=document.createElement('div');
     wrap.innerHTML=cardHTML(src,{skip:!!sk,dismiss:!!c.querySelector('[data-act="dismiss"]'),
-      skipLabel:sk?sk.textContent:undefined});
+      skipLabel:sk?sk.textContent:undefined,compact:c.dataset.compact==='1'});
     const nc=wrap.firstChild;
     if(c.dataset.sec)nc.dataset.sec=c.dataset.sec;
     c.replaceWith(nc);
