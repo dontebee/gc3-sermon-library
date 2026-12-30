@@ -314,6 +314,22 @@ let modalId=null, modalDetail=null;
 let shuffleBump=0;        // "show me different picks"
 let searchTimer=null, importResults=[];
 
+function oneTimeMarks(){
+  if(state.settings.seenSeed2612)return;
+  const h=Object.values(state.movies).find(m=>m.title==='Heat'&&m.year==='1995');
+  if(!h)return;                       // not on this device yet; try again after it syncs
+  if(!h.seen){h.seen=true;h.updatedAt=Date.now();}
+  state.settings.seenSeed2612=true;
+}
+// A device that has your shelf (or is signed in and fetching it) never offers to load it again
+const hasShelf=()=>Object.values(state.movies).some(m=>m.owned||m.rating!=null||m.loved);
+const cloudPending=()=>{
+  if(cloudReady)return false;
+  if(sbUser)return true;
+  try{if(/[?&]code=/.test(location.search))return true;
+    for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^sb-.*-auth-token$/.test(k))return true;}}catch(e){}
+  return false;
+};
 function load(){
   try{
     const raw=localStorage.getItem(LS_KEY);
@@ -333,10 +349,7 @@ function load(){
   // lower and only an outstanding one that fits him comes up now and then; never blocked.
   if(!state.settings.langSet2612b){state.settings.langPref='rarely';state.settings.langSet2612b=true;}
   // PD, Dec 29 2026: he has seen Heat. It counts as seen, with no score.
-  if(!state.settings.seenSeed2612){
-    for(const m of Object.values(state.movies))if(m.title==='Heat'&&m.year==='1995'&&!m.seen){m.seen=true;m.updatedAt=Date.now();}
-    state.settings.seenSeed2612=true;
-  }
+  oneTimeMarks();
   // prune records with no real interaction, and stale skips
   for(const [id,m] of Object.entries(state.movies))
     if(m.rating==null && !m.owned && !m.loved && !m.seen && !m.watchlist && !m.dismissed && !(m.note||'').trim()) delete state.movies[id];
@@ -1024,7 +1037,10 @@ function setTab(t){tab=t;render();window.scrollTo(0,0);}
 function render(){
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   const v=$('#view');
-  if(!state.settings.apiKey&&tab!=='settings'){v.innerHTML=setupHTML();return;}
+  if(!state.settings.apiKey&&tab!=='settings'){
+    v.innerHTML=cloudPending()?'<div class="hero"><h1>Loading your movies\u2026</h1><p class="note">Bringing your shelf over from your database. This takes a few seconds.</p></div>':setupHTML();
+    return;
+  }
   if(tab==='tonight')renderTonight(v);
   else if(tab==='search')renderSearch(v);
   else if(tab==='shelf')renderShelf(v);
@@ -1058,11 +1074,11 @@ async function renderTonight(v){
   const nRated=ratedCount();
   const nOwned=ownedCount();
   const learning=nRated<3&&nOwned<10;
-  const seedBanner=(!state.seedDone)?
+  const seedBanner=(!state.seedDone&&!sbUser&&!cloudPending()&&!hasShelf())?
     '<div class="panel" style="margin-bottom:20px;border-color:var(--accent)"><h3>📀 Your collection is ready to load</h3>'+
     '<p>The movie lists you gave me — <b>'+SEED_LIBRARY[0].titles.length+' from Google Play / YouTube</b> and <b>'+SEED_LIBRARY[1].titles.length+' from Apple TV</b> — are built into this site. One tap and I’ll match them all and put them on your shelf, marked with where you own them. Takes a few minutes; keep this tab open.</p>'+
     '<div class="row" style="margin-top:10px"><button class="btn" id="seedBtn" data-act="loadSeed">Load my collection ('+SEED_TOTAL+' movies)</button><span class="note" id="seedProg">'+(seedRunning?'Still working — hang tight…':'')+'</span></div></div>':'';
-  const ratingsBanner=(!state.ratingsDone&&!sbUser)?
+  const ratingsBanner=(!state.ratingsDone&&!sbUser&&!cloudPending()&&!hasShelf())?
     '<div class="panel" style="margin-bottom:20px;border-color:var(--gold)"><h3>⭐ Your ratings are ready to load</h3>'+
     '<p>The '+SEED_RATINGS.length+' movies you scored for me — from <b>The Pursuit of Happyness</b> at the top down to the ones you thought were just OK — are built in. One tap puts every score on your shelf, and the picks retune around them immediately.</p>'+
     '<div class="row" style="margin-top:10px"><button class="btn" id="ratingsBtn" data-act="loadRatings">Load my ratings ('+SEED_RATINGS.length+' movies)</button><span class="note" id="ratingsProg">'+(ratingsRunning?'Still working — hang tight…':'')+'</span></div></div>':'';
@@ -1425,6 +1441,7 @@ async function matchTitle(title,year){
 let seedRunning=false;
 async function loadSeed(){
   if(seedRunning||state.seedDone)return;
+  if(cloudPending()||hasShelf()){state.seedDone=true;save();toast('Your movies are already saved. They\u2019re loading now.');render();return;}
   seedRunning=true;
   const btn=$('#seedBtn'),prog=$('#seedProg');
   if(btn)btn.style.display='none';
@@ -1457,6 +1474,7 @@ async function loadSeed(){
 let ratingsRunning=false;
 async function loadRatings(){
   if(ratingsRunning||state.ratingsDone)return;
+  if(cloudPending()||sbUser){state.ratingsDone=true;save();return;}
   ratingsRunning=true;
   const btn=$('#ratingsBtn'),prog=$('#ratingsProg');
   if(btn)btn.style.display='none';
@@ -1647,6 +1665,8 @@ async function cloudSync(){
       if(!r||(l.updatedAt||0)>(r.updatedAt||0))dirtyIds.add(Number(id));
     }
     mergeLibrary({movies:remote});
+    if(hasShelf()){state.seedDone=true;state.ratingsDone=true;}
+    oneTimeMarks();
     const {data:meta,error:me}=await sb.from('marquee_meta').select('key,value');
     if(me)throw me;
     for(const m of meta||[]){
